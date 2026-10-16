@@ -138,6 +138,9 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv);
 /* Games seed from this so a run can be made reproducible with --seed. */
 unsigned r4k_seed(void);
 
+/* Which level to start on, 1-based (--level). A testing hook, like the seed. */
+int r4k_start_level(void);
+
 /* True with --demo: games play themselves (attract mode). */
 bool r4k_demo(void);
 

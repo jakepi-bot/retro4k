@@ -74,19 +74,32 @@ case "$grow" in
   *) fail "no mushroom growth: $grow" ;;
 esac
 
+# Count bricks rather than hard-coding a number: the level design changes and a
+# literal count would need editing every time.
+n_bricks() { echo "$1" | grep -o 'brick=[0-9]*' | head -1 | cut -d= -f2; }
+base_n=$(n_bricks "$grow")
+
 big=$("$BIN" --game runner --players 1 --seed 42 --frames 260 \
       --script "1-95:right,68-76:a,200-212:a" --debug 240 2>&1 | tail -1)
+big_n=$(n_bricks "$big")
 case "$big" in
-  *"big=1"*"brick=32"*) echo "  a grown player breaks a brick" ;;
-  *) fail "a grown player did not break a brick: $big" ;;
+  *"big=1"*) : ;;
+  *) fail "the player was not grown for the brick test: $big" ;;
 esac
+[ "$big_n" = "$((base_n - 1))" ] \
+  || fail "a grown player broke $((base_n - big_n)) bricks, expected exactly 1: $big"
+echo "  a grown player breaks a brick ($base_n -> $big_n)"
 
 small=$("$BIN" --game runner --players 1 --seed 42 --frames 135 \
         --script "1-95:right,90-100:a" --debug 130 2>&1 | tail -1)
+small_n=$(n_bricks "$small")
 case "$small" in
-  *"big=0"*"brick=33"*) echo "  a small player only bumps a brick" ;;
-  *) fail "a small player changed the bricks: $small" ;;
+  *"big=0"*) : ;;
+  *) fail "the player was not small for the brick test: $small" ;;
 esac
+[ "$small_n" = "$base_n" ] \
+  || fail "a SMALL player changed the bricks ($base_n -> $small_n): $small"
+echo "  a small player only bumps a brick ($small_n unchanged)"
 
 shrink=$("$BIN" --game runner --players 1 --seed 42 --frames 460 \
          --script "1-95:right,68-76:a,200-212:a,305-460:right,350-366:a" \
@@ -113,13 +126,21 @@ done
 [ "$pipe_ok" = "3" ] || fail "a DOWN press on a pipe only worked $pipe_ok of 3 times"
 echo "  DOWN on a pipe warps to its partner, on any frame the press lands"
 
-echo "== BRICK RUNNER can reach the flag =="
+echo "== BRICK RUNNER: four levels, and the flag moves you on =="
+ok=0
+for s in 42 7 1 123; do
+  out="$("$BIN" --game runner --demo --seed "$s" --frames 3000 --debug 100 2>&1 || true)"
+  if grep -q "lvl=2" <<<"$out"; then ok=1; echo "  cleared level 1 and moved on (seed $s)"; break; fi
+done
+[ "$ok" = 1 ] || fail "the platformer never cleared its first level"
+
+echo "== BRICK RUNNER: the boss can be beaten =="
 ok=0
 for s in 42 7 1; do
-  out="$("$BIN" --game runner --demo --seed "$s" --frames 14000 --debug 1000 2>&1 || true)"
-  if grep -q "won=1" <<<"$out"; then ok=1; echo "  reached the flag (seed $s)"; break; fi
+  out="$("$BIN" --game runner --level 4 --demo --seed "$s" --frames 9000 --debug 200 2>&1 || true)"
+  if grep -q "won=1" <<<"$out"; then ok=1; echo "  beat the boss and finished the game (seed $s)"; break; fi
 done
-[ "$ok" = 1 ] || fail "the platformer never reached the flag"
+[ "$ok" = 1 ] || fail "the boss could not be beaten on any seed"
 
 echo "== DROP ZONE can clear lines =="
 ok=0

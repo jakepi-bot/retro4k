@@ -41,6 +41,13 @@ typedef struct {
     float emerge;
 } Powerup;
 
+typedef struct {
+    float x, y, vx, vy;
+    bool  alive, on_ground;
+    int   hp;
+    float flash;      /* brief flash after taking a hit */
+} Boss;
+
 #define MAX_ENEMY 16
 #define MAX_PART  24
 #define MAX_BUMP  6
@@ -52,6 +59,8 @@ static Player g_pl;
 static float  g_pl_h = 16.0f;   /* player height; grows to 24 with a mushroom */
 static Enemy  g_en[MAX_ENEMY];
 static Powerup g_pw;
+static Boss    g_boss;
+static int     g_level;       /* index into LEVELS */
 static Particle g_part[MAX_PART];
 static Bump     g_bump[MAX_BUMP];
 static int    g_nbump;
@@ -72,6 +81,7 @@ static float  g_cam;
 static int    g_score[2], g_coins, g_lives[2];
 static float  g_time_left;
 static float  g_invuln;    /* grace period after shrinking */
+static float  g_cleared_t; /* >0 while the course-clear pause shows */
 static bool   g_won, g_dead;
 static float  g_dead_timer;
 static bool   g_two;      /* two players, taking turns   */
@@ -103,66 +113,143 @@ static void add_enemy(int tx, int ty)
     g_nen++;
 }
 
-static void build_level(void)
+/* ------------------------------------------------------------ level data */
+
+typedef struct { int x0, x1; }     Span;
+typedef struct { int x, y, mush; } QBlock;
+typedef struct { int x0, x1, y; }  BrickRun;
+typedef struct { int x, h, warp; } PipeDef;
+typedef struct { int x, y; }       Spot;
+
+/* Every level is assembled from the same handful of parts, so adding one is
+ * data rather than code.
+ *
+ * Interactive blocks all sit on row 9, and that is deliberate: row 9 is the
+ * lowest row a small player can hit from the ground. A 61px jump from y=192
+ * puts their head at y=131, and row 9's underside is y=160, so it is reachable
+ * with room to spare — while anything on row 5 (underside y=96) is scenery that
+ * nobody can ever touch. */
+typedef struct {
+    const char *name;
+    Span     gaps[6];  int ngaps;
+    QBlock   q[8];     int nq;
+    BrickRun b[9];     int nb;
+    PipeDef  p[5];     int np;
+    Spot     c[20];    int nc;
+    Spot     e[14];    int ne;
+    int      flag_x;   /* -1 when the level is won by beating the boss instead */
+    int      boss;
+} LevelSpec;
+
+static const LevelSpec LEVELS[] = {
+    {   /* 1 — a gentle introduction: one pit at a time, one pipe to learn */
+        "GREEN HILLS",
+        .gaps = { {44,45}, {76,78}, {104,105} }, .ngaps = 3,
+        .q  = { {14,9,1}, {20,9,0}, {52,9,0}, {68,9,1}, {84,9,0}, {100,9,0}, {118,9,0} }, .nq = 7,
+        .b  = { {17,19,9}, {30,36,9}, {88,94,9}, {108,114,9}, {122,128,9} }, .nb = 5,
+        .p  = { {26,2,2}, {58,3,-1}, {96,2,-1}, {132,2,-1} }, .np = 4,
+        .c  = { {21,8},{22,8},{23,8},{44,9},{45,9},{63,8},{64,8},{76,10},{77,10},{78,10},
+                {92,7},{93,7},{104,9},{105,9},{118,8},{119,8} }, .nc = 16,
+        .e  = { {34,12},{40,12},{50,12},{64,12},{84,12},{100,12},{118,12},{130,12} }, .ne = 8,
+        .flag_x = 137, .boss = 0,
+    },
+    {   /* 2 — pipes everywhere, and the gaps get wider */
+        "PIPELINE",
+        .gaps = { {30,32}, {62,64}, {88,91}, {112,113} }, .ngaps = 4,
+        .q  = { {18,9,1}, {44,9,0}, {70,9,1}, {98,9,0}, {124,9,0} }, .nq = 5,
+        .b  = { {24,28,9}, {52,58,9}, {76,82,9}, {116,120,9} }, .nb = 4,
+        .p  = { {14,3,3}, {38,2,-1}, {56,2,-1}, {94,2,-1}, {128,2,-1} }, .np = 5,
+        .c  = { {31,10},{32,10},{44,8},{62,10},{63,10},{64,10},{70,8},{88,10},{89,10},
+                {112,9},{113,9},{124,8} }, .nc = 12,
+        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{68,12},{78,12},
+                {86,12},{96,12},{108,12},{122,12},{132,12} }, .ne = 12,
+        .flag_x = 136, .boss = 0,
+    },
+    {   /* 3 — brick corridors, and a lot more traffic */
+        "BRICK MAZE",
+        .gaps = { {26,28}, {54,56}, {96,98} }, .ngaps = 3,
+        .q  = { {12,9,1}, {40,9,0}, {66,9,1}, {84,9,0}, {110,9,0} }, .nq = 5,
+        .b  = { {18,24,9}, {30,36,9}, {44,50,9}, {60,65,9}, {67,72,9},
+                {78,82,9}, {88,94,9}, {102,108,9}, {114,120,9} }, .nb = 9,
+        .p  = { {34,2,2}, {80,3,-1}, {126,2,-1} }, .np = 3,
+        .c  = { {27,10},{28,10},{40,8},{54,10},{55,10},{56,10},{66,8},{84,8},
+                {96,10},{97,10},{98,10},{110,8} }, .nc = 12,
+        .e  = { {20,12},{22,12},{32,12},{38,12},{46,12},{52,12},{64,12},
+                {70,12},{76,12},{86,12},{92,12},{104,12},{112,12} }, .ne = 13,
+        .flag_x = 136, .boss = 0,
+    },
+    {   /* 4 — a short run, then the boss in an arena at the end */
+        "THE GATE",
+        .gaps = { {30,32}, {70,73} }, .ngaps = 2,
+        .q  = { {16,9,1}, {50,9,1}, {90,9,0} }, .nq = 3,
+        .b  = { {22,28,9}, {56,62,9}, {80,86,9} }, .nb = 3,
+        .p  = { {40,2,-1}, {100,2,-1} }, .np = 2,
+        .c  = { {31,10},{32,10},{50,8},{70,10},{71,10},{72,10},{73,10},{90,8} }, .nc = 8,
+        .e  = { {20,12},{36,12},{46,12},{64,12},{76,12},{94,12} }, .ne = 6,
+        .flag_x = -1, .boss = 1,
+    },
+};
+#define NLEVELS ((int)(sizeof LEVELS / sizeof LEVELS[0]))
+
+static void build_level(const LevelSpec *L)
 {
     memset(g_tile, 0, sizeof g_tile);
     g_nen = 0;
+    g_npipe = 0;
+    g_boss.alive = false;
 
     for (int x = 0; x < LW; x++) { set_t(x, 13, T_GROUND); set_t(x, 14, T_GROUND); }
 
-    /* three pits to jump */
-    for (int x = 44; x <= 45; x++) { set_t(x, 13, T_EMPTY); set_t(x, 14, T_EMPTY); }
-    for (int x = 76; x <= 78; x++) { set_t(x, 13, T_EMPTY); set_t(x, 14, T_EMPTY); }
-    for (int x = 104; x <= 105; x++) { set_t(x, 13, T_EMPTY); set_t(x, 14, T_EMPTY); }
+    for (int i = 0; i < L->ngaps; i++)
+        for (int x = L->gaps[i].x0; x <= L->gaps[i].x1; x++) {
+            set_t(x, 13, T_EMPTY);
+            set_t(x, 14, T_EMPTY);
+        }
 
-    /* question blocks; a few of them hold a mushroom rather than a coin */
-    const int qx[] = { 14, 20, 34, 52, 68, 90, 112, 126 };
-    const int qy[] = {  9,  9,  9,  9,  5,  9,   9,   9 };
-    const int qm[] = {  1,  0,  1,  0,  0,  0,   1,   0 };
-    for (size_t i = 0; i < sizeof qx / sizeof qx[0]; i++)
-        set_t(qx[i], qy[i], qm[i] ? T_QMUSH : T_QUESTION);
+    for (int i = 0; i < L->nq; i++)
+        set_t(L->q[i].x, L->q[i].y, L->q[i].mush ? T_QMUSH : T_QUESTION);
 
-    /* brick clusters */
-    /* a low cluster just after the first mushroom block, so there is something
-     * to break the moment you grow */
-    for (int x = 17; x <= 19; x++) set_t(x, 9, T_BRICK);
-    for (int x = 18; x <= 22; x++) if (x != 20) set_t(x, 5, T_BRICK);
-    for (int x = 30; x <= 36; x++) set_t(x, 9, T_BRICK);
-    for (int x = 88; x <= 94; x++) set_t(x, 9, T_BRICK);
-    for (int x = 108; x <= 114; x++) if (x != 112) set_t(x, 5, T_BRICK);
-    for (int x = 122; x <= 128; x++) if (x != 126) set_t(x, 5, T_BRICK);
+    for (int i = 0; i < L->nb; i++)
+        for (int x = L->b[i].x0; x <= L->b[i].x1; x++) set_t(x, L->b[i].y, T_BRICK);
 
-    /* pipes: 2 tiles wide, sitting on the ground. warp >= 0 means DOWN on this
-     * pipe takes you to the top of that pipe — the classic shortcut. */
-    struct { int x, h, warp; } pipes[] = {
-        { 26, 2, 2 }, { 58, 3, -1 }, { 96, 2, -1 }, { 132, 2, -1 },
-    };
-    g_npipe = 0;
-    for (size_t i = 0; i < sizeof pipes / sizeof pipes[0]; i++) {
-        for (int y = 13 - pipes[i].h; y <= 12; y++) {
-            set_t(pipes[i].x, y, T_PIPE);
-            set_t(pipes[i].x + 1, y, T_PIPE);
+    for (int i = 0; i < L->np; i++) {
+        for (int y = 13 - L->p[i].h; y <= 12; y++) {
+            set_t(L->p[i].x, y, T_PIPE);
+            set_t(L->p[i].x + 1, y, T_PIPE);
         }
         if (g_npipe < MAX_PIPES) {
-            g_pipe[g_npipe].x    = pipes[i].x;
-            g_pipe[g_npipe].top  = 13 - pipes[i].h;
-            g_pipe[g_npipe].warp = pipes[i].warp;
+            g_pipe[g_npipe].x    = L->p[i].x;
+            g_pipe[g_npipe].top  = 13 - L->p[i].h;
+            g_pipe[g_npipe].warp = L->p[i].warp;
             g_npipe++;
         }
     }
 
-    /* coins: arcs over the pits and a few free ones */
-    const int cx[] = { 21, 22, 23, 44, 45, 63, 64, 76, 77, 78, 92, 93, 104, 105, 118, 119 };
-    const int cy[] = {  8,  8,  8,  9,  9,  8,  8, 10, 10, 10,  7,  7,  9,  9,   8,   8 };
-    for (size_t i = 0; i < sizeof cx / sizeof cx[0]; i++) set_t(cx[i], cy[i], T_COIN);
+    for (int i = 0; i < L->nc; i++) set_t(L->c[i].x, L->c[i].y, T_COIN);
 
-    /* the flagpole */
-    for (int y = 6; y <= 12; y++) set_t(137, y, T_FLAG);
+    if (L->flag_x >= 0)
+        for (int y = 6; y <= 12; y++) set_t(L->flag_x, y, T_FLAG);
 
-    /* enemies — the first one waits until after the mushroom block */
-    add_enemy(34, 12); add_enemy(40, 12); add_enemy(50, 12); add_enemy(64, 12);
-    add_enemy(84, 12); add_enemy(100, 12); add_enemy(118, 12); add_enemy(130, 12);
+    for (int i = 0; i < L->ne; i++) add_enemy(L->e[i].x, L->e[i].y);
+
+    if (L->boss) {
+        g_boss.alive     = true;
+        g_boss.x         = 120.0f * TILE;
+        g_boss.y         = 11.0f * TILE;
+        g_boss.vx        = -34.0f;
+        g_boss.vy        = 0.0f;
+        g_boss.hp        = 3;
+        g_boss.flash     = 0.0f;
+        g_boss.on_ground = false;
+    }
 }
+
+static const char *level_name(void)
+{
+    if (g_level < 0 || g_level >= NLEVELS) return "";
+    return LEVELS[g_level].name;
+}
+
 
 /* -------------------------------------------------------------- collision */
 
@@ -215,6 +302,7 @@ static void reset_player(bool full)
     g_pipe_t = 0.0f;
     g_pipe_dir = 0;
     g_pipe_draw = -1;
+    g_cleared_t = 0.0f;
     for (int i = 0; i < MAX_PART; i++) g_part[i].life = 0.0f;
     g_cam = 0.0f;
     if (full) {
@@ -233,10 +321,36 @@ static void runner_init(void)
     r4k_srand(r4k_seed() ^ 0x7ab3);
     g_two = (r4k_players() == 2);
     g_turn = 0;
+    g_level = r4k_start_level() - 1;
+    if (g_level < 0) g_level = 0;
+    if (g_level >= NLEVELS) g_level = NLEVELS - 1;
     r4k_music_play(&TUNE_RUNNER);
-    build_level();
+    build_level(&LEVELS[g_level]);
     reset_player(true);
     g_won = false;
+}
+
+/* Reaching the flag — or beating the boss on the last level — moves on after a
+ * short pause, so the screen does not cut mid-stride. */
+static void level_cleared(void)
+{
+    if (g_cleared_t > 0.0f || g_won) return;
+    g_cleared_t = 1.5f;
+    r4k_sfx(1046, 180, 55);
+}
+
+static void advance_level(void)
+{
+    g_level++;
+    if (g_level >= NLEVELS) {
+        g_won = true;
+        r4k_sfx(1320, 260, 55);
+        return;
+    }
+    build_level(&LEVELS[g_level]);
+    reset_player(false);
+    g_time_left = 300.0f;
+    r4k_sfx(760, 120, 45);
 }
 
 static void kill_player(void)
@@ -262,8 +376,8 @@ static void touch_tile_effects(void)
                 P_SCORE += 200;
                 r4k_sfx(1180, 55, 40);
             } else if (g_tile[ty][tx] == T_FLAG) {
-                g_won = true;
-                r4k_sfx(1046, 120, 50);
+                level_cleared();
+                return;      /* the level was rebuilt underneath us */
             }
         }
     }
@@ -466,6 +580,69 @@ static void update_pipe_warp(float dt)
     }
 }
 
+/* --- the boss: three stomps, and it does not stop coming --- */
+
+static void update_boss(float dt)
+{
+    if (!g_boss.alive) return;
+    Boss *b = &g_boss;
+    if (b->flash > 0.0f) b->flash -= dt;
+
+    b->x += b->vx * dt;
+    /* The horizontal test uses a box that stops above the boss's feet. With the
+     * full 22px height the box dips into the ground tile it is standing on, so
+     * it registered a wall every frame, flipped direction every frame, and
+     * never actually moved. */
+    if (hits(b->x, b->y, 22.0f, 20.0f)) {
+        b->x -= b->vx * dt;
+        b->vx = -b->vx;
+    }
+    if (!hits(b->x, b->y + 1.0f, 22.0f, 22.0f)) {
+        b->y += 170.0f * dt;
+        b->on_ground = false;
+    } else {
+        b->on_ground = true;
+    }
+
+    /* it holds its arena rather than wandering off down the level */
+    if (b->x < 106.0f * TILE) { b->x = 106.0f * TILE; b->vx =  38.0f; }
+    if (b->x > 131.0f * TILE) { b->x = 131.0f * TILE; b->vx = -38.0f; }
+
+    if (g_dead || g_won) return;
+
+    bool overlap = (g_pl.x < b->x + 22.0f && g_pl.x + PL_W > b->x &&
+                    g_pl.y < b->y + 22.0f && g_pl.y + PL_H > b->y);
+    if (!overlap) return;
+
+    bool stomping = (g_pl.vy > 60.0f) &&
+                    (g_pl.y + PL_H - g_pl.vy * dt <= b->y + 10.0f);
+    if (stomping) {
+        g_pl.vy = -350.0f;
+        b->hp--;
+        b->flash = 0.4f;
+        P_SCORE += 400;
+        r4k_sfx(240, 130, 50);
+        /* A boss survives a stomp, so unlike an enemy the player is STILL
+         * overlapping it next frame — and since the bounce makes vy negative,
+         * that same overlap reads as a hit and kills them instantly. Without
+         * this grace period the boss could never be beaten at all: every
+         * successful stomp was immediately fatal. */
+        g_invuln = 0.55f;
+        if (b->hp <= 0) {
+            b->alive = false;
+            spawn_brick_particles((int)(b->x / TILE), (int)(b->y / TILE));
+            P_SCORE += 2000;
+            level_cleared();
+        }
+    } else if (g_invuln > 0.0f) {
+        /* still flashing from the last hit */
+    } else if (g_pl.big) {
+        shrink_player();
+    } else {
+        kill_player();
+    }
+}
+
 static void update_player(float dt, const R4KPad *p)
 {
     const float ACCEL = 900.0f, MAXV = 148.0f, FRIC = 1500.0f;
@@ -656,6 +833,25 @@ static void update_enemies(float dt)
 static void ai_input(R4KPad *p)
 {
     memset(p, 0, sizeof *p);
+
+    /* A boss fight needs different behaviour from a level: running right just
+     * runs away from it, and the boss holds its arena so it cannot follow.
+     * Close on it and hop when we are near enough to land on its head. */
+    if (g_boss.alive && fabsf(g_boss.x - g_pl.x) < 260.0f) {
+        float d = g_boss.x - g_pl.x;          /* + means it is to our right */
+        if (d > 6.0f)       p->held[R4K_RIGHT] = true;
+        else if (d < -6.0f) p->held[R4K_LEFT]  = true;
+
+        float close = 148.0f + fabsf(g_boss.vx);
+        if (g_pl.on_ground && fabsf(d) < close * 0.5f) {
+            p->pressed[R4K_A] = true;
+            p->held[R4K_A] = true;
+        } else if (g_pl.vy < 0.0f) {
+            p->held[R4K_A] = true;   /* keep holding, or the jump gets cut */
+        }
+        return;
+    }
+
     p->held[R4K_RIGHT] = true;
 
     bool wall  = hits(g_pl.x + 3.0f, g_pl.y, PL_W, PL_H);
@@ -685,7 +881,7 @@ static void next_turn(void)
     int other = 1 - g_turn;
     if (g_lives[other] > 0) {
         g_turn = other;
-        build_level();
+        build_level(&LEVELS[g_level]);
         reset_player(false);
         g_time_left = 300.0f;
     } else if (P_LIVES > 0) {
@@ -706,6 +902,11 @@ static void runner_update(const R4KPad *pads, int npads, float dt)
         if (p->pressed[R4K_A] || p->pressed[R4K_START]) {
             runner_init();
         }
+        return;
+    }
+    if (g_cleared_t > 0.0f) {          /* the world holds still for a moment */
+        g_cleared_t -= dt;
+        if (g_cleared_t <= 0.0f) { g_cleared_t = 0.0f; advance_level(); }
         return;
     }
     if (g_dead) {
@@ -732,6 +933,7 @@ static void runner_update(const R4KPad *pads, int npads, float dt)
 
     update_player(dt, p);
     update_enemies(dt);
+    update_boss(dt);
     update_powerup(dt);
     update_particles(dt);
     update_bumps(dt);
@@ -909,6 +1111,33 @@ static void draw_enemy(R4KCanvas *c, const Enemy *e)
     r4k_rect(c, sx + 9, sy + 12, 4, 2, R4K_RGB(0x5A,0x32,0x14));
 }
 
+static void draw_boss(R4KCanvas *c)
+{
+    if (!g_boss.alive) return;
+    int sx = (int)(g_boss.x - g_cam), sy = (int)g_boss.y;
+    if (sx < -40 || sx > R4K_CANVAS_W + 40) return;
+
+    bool lit = (g_boss.flash > 0.0f) && ((((int)(g_boss.flash * 30.0f)) & 1) != 0);
+    uint32_t body = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x6A,0x2E,0x8C);
+    uint32_t trim = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x3C,0x18,0x52);
+    uint32_t eye  = R4K_RGB(0xEC,0xC4,0x48);
+
+    r4k_rect(c, sx + 1, sy + 4, 20, 18, body);
+    r4k_rect(c, sx + 3, sy,     16,  6, trim);        /* crown */
+    r4k_px(c, sx + 4, sy + 1, body);
+    r4k_px(c, sx + 13, sy + 1, body);
+    r4k_rect(c, sx + 4, sy + 9,  5,  5, eye);         /* eyes */
+    r4k_rect(c, sx + 13, sy + 9, 5,  5, eye);
+    r4k_px(c, sx + 6, sy + 11, R4K_RGB(0x10,0x14,0x1C));
+    r4k_px(c, sx + 15, sy + 11, R4K_RGB(0x10,0x14,0x1C));
+    r4k_rect(c, sx + 2, sy + 20, 5, 2, trim);         /* feet */
+    r4k_rect(c, sx + 15, sy + 20, 5, 2, trim);
+
+    /* hits remaining, so the fight is readable */
+    for (int i = 0; i < g_boss.hp; i++)
+        r4k_rect(c, sx + 3 + i * 6, sy - 8, 5, 4, R4K_RGB(0xEC,0xC4,0x48));
+}
+
 static void draw_powerup(R4KCanvas *c)
 {
     if (!g_pw.alive) return;
@@ -963,6 +1192,7 @@ static void runner_draw(R4KCanvas *c)
     }
 
     draw_powerup(c);
+    draw_boss(c);
 
     for (int i = 0; i < MAX_PART; i++) {
         Particle *q = &g_part[i];
@@ -990,15 +1220,17 @@ static void runner_draw(R4KCanvas *c)
     /* HUD bar */
     r4k_rect(c, 0, 0, R4K_CANVAS_W, 12, R4K_RGBA(0x0A,0x0C,0x13,0xC0));
     char buf[64];
+    snprintf(buf, sizeof buf, "L%d", g_level + 1);
+    r4k_text(c, 4, 3, buf, R4K_RGB(0xEC,0xC4,0x48), 1);
     snprintf(buf, sizeof buf, "P%d  SCORE %d", g_turn + 1, P_SCORE);
-    r4k_text(c, 6, 3, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
+    r4k_text(c, 24, 3, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
     snprintf(buf, sizeof buf, "COIN %d", g_coins);
-    r4k_text(c, 116, 3, buf, R4K_RGB(0xEC,0xC4,0x48), 1);
+    r4k_text(c, 124, 3, buf, R4K_RGB(0xEC,0xC4,0x48), 1);
     snprintf(buf, sizeof buf, "LIVES %d", P_LIVES);
-    r4k_text(c, 190, 3, buf, R4K_RGB(0x5C,0xC9,0x6E), 1);
+    r4k_text(c, 170, 3, buf, R4K_RGB(0x5C,0xC9,0x6E), 1);
+    if (g_pl.big) r4k_text(c, 238, 3, "BIG", R4K_RGB(0xEC,0xC4,0x48), 1);
     snprintf(buf, sizeof buf, "TIME %d", (int)g_time_left);
-    r4k_text(c, 264, 3, buf, R4K_RGB(0x4A,0x9E,0xE2), 1);
-    if (g_pl.big) r4k_text(c, 240, 3, "BIG", R4K_RGB(0xEC,0xC4,0x48), 1);
+    r4k_text(c, 268, 3, buf, R4K_RGB(0x4A,0x9E,0xE2), 1);
 
     if (g_two) {
         /* two players take turns, so show whose turn it is and how each is doing */
@@ -1013,13 +1245,21 @@ static void runner_draw(R4KCanvas *c)
                         R4K_RGB(0xF2,0xF6,0xFF), 1);
     }
 
-    if (g_won) {
-        r4k_rect(c, 84, 100, 152, 34, R4K_RGBA(0x0A,0x0C,0x13,0xE0));
-        r4k_frame(c, 84, 100, 152, 34, R4K_RGB(0x5C,0xC9,0x6E));
-        r4k_text_center(c, 160, 108, g_two ? "PLAYER 1 CLEARS IT" : "COURSE CLEAR",
-                        R4K_RGB(0x5C,0xC9,0x6E), 1);
-        snprintf(buf, sizeof buf, "SCORE %d", P_SCORE);
-        r4k_text_center(c, 160, 120, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
+    if (g_cleared_t > 0.0f) {
+        const char *msg = (g_level + 1 >= NLEVELS) ? "FINAL COURSE CLEAR" : "COURSE CLEAR";
+        int w = r4k_text_w(msg, 1) + 26;
+        int x = 160 - w / 2;
+        r4k_rect(c, x, 100, w, 32, R4K_RGBA(0x0A,0x0C,0x13,0xE0));
+        r4k_frame(c, x, 100, w, 32, R4K_RGB(0xEC,0xC4,0x48));
+        r4k_text_center(c, 160, 107, msg, R4K_RGB(0xEC,0xC4,0x48), 1);
+        snprintf(buf, sizeof buf, "%s COMPLETE", level_name());
+        r4k_text_center(c, 160, 119, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
+    } else if (g_won) {
+        r4k_rect(c, 68, 96, 184, 42, R4K_RGBA(0x0A,0x0C,0x13,0xE0));
+        r4k_frame(c, 68, 96, 184, 42, R4K_RGB(0x5C,0xC9,0x6E));
+        r4k_text_center(c, 160, 104, "ALL COURSES CLEAR", R4K_RGB(0x5C,0xC9,0x6E), 1);
+        snprintf(buf, sizeof buf, "FINAL SCORE %d", P_SCORE);
+        r4k_text_center(c, 160, 116, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
         r4k_text_center(c, 160, 128, "PRESS A TO PLAY AGAIN", R4K_RGB(0x6C,0x77,0x8C), 1);
     } else if (P_LIVES <= 0 && g_dead) {
         r4k_text_center(c, 160, 112, g_two ? "BOTH PLAYERS OUT" : "GAME OVER",
@@ -1040,12 +1280,17 @@ static int count_tiles(int t)
 
 static void runner_debug(char *out, size_t n)
 {
-    snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d p=%d big=%d shroom=%d sw=%.1f,%.1f brick=%d q=%d used=%d pipes=%d pipe=%d/%d",
+    snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d p=%d big=%d shroom=%d sw=%.1f,%.1f brick=%d q=%d used=%d pipes=%d pipe=%d/%d lvl=%d cleared=%.1f boss=%d/%d",
              g_pl.x, g_pl.y, g_cam, P_SCORE, g_coins, P_LIVES,
              (int)g_won, (int)g_dead, g_turn + 1, (int)g_pl.big, (int)g_pw.alive,
              g_pw.x, g_pw.y,
              count_tiles(T_BRICK), count_tiles(T_QUESTION) + count_tiles(T_QMUSH),
-             count_tiles(T_USED), g_npipe, g_pipe_dir, pipe_stand_on());
+             count_tiles(T_USED), g_npipe, g_pipe_dir, pipe_stand_on(),
+             g_level + 1, g_cleared_t, (int)g_boss.alive, g_boss.hp);
+    if (g_boss.alive) {
+        size_t l = strlen(out);
+        snprintf(out + l, n > l ? n - l : 0, " bossx=%.1f bossy=%.1f vy=%.1f", g_boss.x, g_boss.y, g_pl.vy);
+    }
 }
 
 const R4KGame GAME_RUNNER = {

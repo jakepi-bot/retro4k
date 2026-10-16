@@ -17,11 +17,13 @@ void r4k_audio_shutdown(void);
 static unsigned g_seed = 0;
 static bool     g_demo = false;
 static int      g_players = 1;
+static int      g_start_level = 1;
 static bool     g_scanlines = true;
 static bool     g_fullscreen = false;
 
 unsigned r4k_seed(void) { return g_seed ? g_seed : 1u; }
 bool     r4k_demo(void) { return g_demo; }
+int      r4k_start_level(void) { return g_start_level; }
 int      r4k_players(void) { return g_players; }
 void     r4k_set_players(int n) { g_players = (n >= 2) ? 2 : 1; }
 bool     r4k_scanlines(void) { return g_scanlines; }
@@ -464,6 +466,7 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
         else if (!strcmp(argv[i], "--frames") && i + 1 < argc)  app.limit = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--script") && i + 1 < argc)  parse_script(&app, argv[++i]);
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc)  g_seed = (unsigned)strtoul(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--level") && i + 1 < argc) g_start_level = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--debug") && i + 1 < argc) app.debug_every = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--demo"))                   g_demo = true;
         else if (!strcmp(argv[i], "--players") && i + 1 < argc) r4k_set_players(atoi(argv[++i]));
