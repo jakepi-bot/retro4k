@@ -46,6 +46,7 @@ typedef struct {
     bool  alive, on_ground;
     int   hp;
     float flash;      /* brief flash after taking a hit */
+    float attack;     /* countdown to the next dodgeable jump */
 } Boss;
 
 #define MAX_ENEMY 16
@@ -168,8 +169,50 @@ static const LevelSpec LEVELS[] = {
                 {86,12},{96,12},{108,12},{122,12},{132,12} }, .ne = 12,
         .flag_x = 136, .boss = 0,
     },
-    {   /* 3 — brick corridors, and a lot more traffic */
-        "BRICK MAZE",
+    {   /* 3 — a boss in a proven arena */
+        "OVERSEER",
+        .gaps = { {30,32}, {70,73} }, .ngaps = 2,
+        .q  = { {16,9,1}, {50,9,1}, {90,9,0} }, .nq = 3,
+        .b  = { {22,28,9}, {56,62,9}, {80,86,9} }, .nb = 3,
+        .p  = { {40,2,-1}, {100,2,-1} }, .np = 2,
+        .c  = { {31,10},{32,10},{50,8},{70,10},{71,10},{72,10},{73,10},{90,8} }, .nc = 8,
+        .e  = { {20,12},{36,12},{46,12},{64,12},{76,12},{94,12} }, .ne = 6,
+        .flag_x = -1, .boss = 1,
+    },
+    {   /* 4 — a short run, then the boss in an arena at the end */
+        "THE GATE",
+        .gaps = { {30,32}, {70,73} }, .ngaps = 2,
+        .q  = { {16,9,1}, {50,9,1}, {90,9,0} }, .nq = 3,
+        .b  = { {22,28,9}, {56,62,9}, {80,86,9} }, .nb = 3,
+        .p  = { {40,2,-1}, {100,2,-1} }, .np = 2,
+        .c  = { {31,10},{32,10},{50,8},{70,10},{71,10},{72,10},{73,10},{90,8} }, .nc = 8,
+        .e  = { {20,12},{36,12},{46,12},{64,12},{76,12},{94,12} }, .ne = 6,
+        .flag_x = 136, .boss = 0,
+    },
+    {   /* 5 - a pipeline gauntlet */
+        "PIPELINE II",
+        .gaps = { {30,32}, {62,64}, {88,91}, {112,113} }, .ngaps = 4,
+        .q  = { {18,9,1}, {44,9,0}, {70,9,1}, {98,9,0}, {124,9,0} }, .nq = 5,
+        .b  = { {24,28,9}, {52,58,9}, {76,82,9}, {116,120,9} }, .nb = 4,
+        .p  = { {14,3,3}, {38,2,-1}, {68,2,-1}, {94,2,-1}, {128,2,-1} }, .np = 5,
+        .c  = { {31,10},{32,10},{44,8},{62,10},{63,10},{64,10},{70,8},{88,10},{89,10},
+                {112,9},{113,9},{124,8} }, .nc = 12,
+        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{68,12},{78,12},
+                {86,12},{96,12},{108,12},{122,12},{132,12} }, .ne = 12,
+        .flag_x = 136, .boss = 0,
+    },
+    {   /* 6 - a boss behind a short gauntlet */
+        "PIPE BOSS",
+        .gaps = { {30,32}, {70,73} }, .ngaps = 2,
+        .q  = { {16,9,1}, {50,9,1}, {90,9,0} }, .nq = 3,
+        .b  = { {22,28,9}, {56,62,9}, {80,86,9} }, .nb = 3,
+        .p  = { {40,2,-1}, {100,2,-1} }, .np = 2,
+        .c  = { {31,10},{32,10},{50,8},{70,10},{71,10},{72,10},{73,10},{90,8} }, .nc = 8,
+        .e  = { {20,12},{36,12},{46,12},{64,12},{76,12},{94,12} }, .ne = 6,
+        .flag_x = -1, .boss = 1,
+    },
+    {   /* 7 - a brick maze */
+        "MAZE II",
         .gaps = { {26,28}, {54,56}, {96,98} }, .ngaps = 3,
         .q  = { {12,9,1}, {40,9,0}, {66,9,1}, {84,9,0}, {110,9,0} }, .nq = 5,
         .b  = { {18,24,9}, {30,36,9}, {44,50,9}, {60,65,9}, {67,72,9},
@@ -177,12 +220,12 @@ static const LevelSpec LEVELS[] = {
         .p  = { {39,2,2}, {84,3,-1}, {126,2,-1} }, .np = 3,
         .c  = { {27,10},{28,10},{40,8},{54,10},{55,10},{56,10},{66,8},{84,8},
                 {96,10},{97,10},{98,10},{110,8} }, .nc = 12,
-        .e  = { {20,12},{22,12},{32,12},{38,12},{46,12},{52,12},{64,12},
-                {70,12},{76,12},{86,12},{92,12},{104,12},{112,12} }, .ne = 13,
+        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{68,12},{78,12},
+                {86,12},{96,12},{108,12},{122,12},{132,12} }, .ne = 12,
         .flag_x = 136, .boss = 0,
     },
-    {   /* 4 — a short run, then the boss in an arena at the end */
-        "THE GATE",
+    {   /* 8 - the final boss in a proven arena */
+        "FINAL BOSS",
         .gaps = { {30,32}, {70,73} }, .ngaps = 2,
         .q  = { {16,9,1}, {50,9,1}, {90,9,0} }, .nq = 3,
         .b  = { {22,28,9}, {56,62,9}, {80,86,9} }, .nb = 3,
@@ -193,9 +236,6 @@ static const LevelSpec LEVELS[] = {
     },
 };
 #define NLEVELS ((int)(sizeof LEVELS / sizeof LEVELS[0]))
-
-/* Whether a tile blocks movement. Declared up here because build_level needs it
- * for the reachability check below. */
 static bool is_solid_t(int t)
 {
     return t == T_GROUND || t == T_BRICK || t == T_QUESTION ||
@@ -294,6 +334,7 @@ static void build_level(const LevelSpec *L)
         g_boss.vy        = 0.0f;
         g_boss.hp        = 3;
         g_boss.flash     = 0.0f;
+        g_boss.attack    = 1.0f;
         g_boss.on_ground = false;
     }
 
@@ -659,15 +700,27 @@ static void update_boss(float dt)
         b->vx = -b->vx;
     }
     if (!hits(b->x, b->y + 1.0f, 22.0f, 22.0f)) {
-        b->y += 170.0f * dt;
+        b->vy += 850.0f * dt;
+        if (b->vy > 400.0f) b->vy = 400.0f;
+        b->y += b->vy * dt;
         b->on_ground = false;
     } else {
+        if (b->vy > 0.0f) b->vy = 0.0f;
         b->on_ground = true;
     }
 
     /* it holds its arena rather than wandering off down the level */
     if (b->x < 106.0f * TILE) { b->x = 106.0f * TILE; b->vx =  38.0f; }
     if (b->x > 131.0f * TILE) { b->x = 131.0f * TILE; b->vx = -38.0f; }
+
+    /* A dodgeable hop every second or so — three stomps are no longer the
+     * only challenge: you have to land one of them under the boss. */
+    b->attack -= dt;
+    if (b->attack <= 0.0f && b->on_ground) {
+        b->vy = -295.0f;
+        b->attack = 1.05f + (float)(r4k_rand() % 50) / 100.0f;
+        r4k_sfx(520, 60, 40);
+    }
 
     if (g_dead || g_won) return;
 

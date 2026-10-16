@@ -657,8 +657,12 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
         int npads = R4K_MAX_PADS;
         gather_pads(&app, pads, &npads);
 
-        /* The engine owns START (SELECT on the launch screen): it opens the
-         * options menu. Games never see START, so they cannot fight it. */
+        /* On the launch screen there was no controller route to quitting the
+         * app at all — SELECT opens options, START launches. B quits outright. */
+        if (app.current < 0 && pads[0].pressed[R4K_B]) {
+            app.quit = true;
+        }
+
         bool menu_key = (app.current >= 0) ? pads[0].pressed[R4K_START]
                                            : pads[0].pressed[R4K_SELECT];
         if (menu_key && !g_menu.open) {

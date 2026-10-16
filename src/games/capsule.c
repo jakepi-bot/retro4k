@@ -25,6 +25,7 @@ typedef struct {
     int   bottle[MH][MW];
     int   clearing[MH][MW];   /* colour while a cell animates out */
     int   p1col, p2col;
+    int   next_p1col, next_p2col;
     int   orient;
     int   px, py;
     float fall, interval;
@@ -75,12 +76,23 @@ static bool capsule_fits(const Game *G, int orient, int px, int py)
 
 static void new_capsule(Game *G)
 {
-    G->p1col = r4k_rand_below(3);
-    G->p2col = r4k_rand_below(3);
+    /* A freshly spawned capsule also pre-rolls the one after it, so the
+     * player can see what is coming — Dr-Mario style. next_* are seeded in
+     * start_level() (and in reset cases) before we get here. */
+    if (G->next_p1col < 0) {   /* very first capsule */
+        G->next_p1col = r4k_rand_below(3);
+        G->next_p2col = r4k_rand_below(3);
+    }
+    G->p1col = G->next_p1col;
+    G->p2col = G->next_p2col;
     G->orient = 0;
     G->px = MW / 2 - 1;
     G->py = 0;
     G->fall = 0.0f;
+    /* pre-roll the next capsule */
+    G->next_p1col = r4k_rand_below(3);
+    G->next_p2col = r4k_rand_below(3);
+
     if (!capsule_fits(G, G->orient, G->px, G->py)) G->state = ST_OVER;
 }
 
@@ -134,6 +146,8 @@ static void start_level(Game *G, int level)
     G->cleared_total = 0;
     G->interval = 0.70f - 0.05f * (float)(level - 1);
     if (G->interval < 0.12f) G->interval = 0.12f;
+    G->next_p1col = -1;   /* force new_capsule() to seed the very first pair */
+    G->next_p2col = -1;
     new_capsule(G);
 }
 
@@ -485,6 +499,10 @@ static void draw_hud(R4KCanvas *c, Game *G, int idx)
     r4k_text(c, lx, 126, "VIRUS", R4K_RGB(0x6C,0x77,0x8C), 1);
     snprintf(buf, sizeof buf, "%d", G->viruses);
     r4k_text(c, lx, 138, buf, R4K_RGB(0xE2,0x3E,0x32), 1);
+
+    r4k_text(c, lx, 158, "NEXT", R4K_RGB(0x6C,0x77,0x8C), 1);
+    draw_cell_at(c, lx + 4, 166, COLOURS[G->next_p1col], false, 1.0f, 255);
+    draw_cell_at(c, lx + 4 + CELL, 166, COLOURS[G->next_p2col], false, 1.0f, 255);
 
     if (G->chain_msg > 0.0f) {
         snprintf(buf, sizeof buf, "CHAIN %d", G->chain_last);

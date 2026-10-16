@@ -300,7 +300,7 @@ int r4k_launcher_selfcheck(const R4KGame **games, int ngames)
 
     static const char *FIXED[] = {
         "THREE GAMES - ONE LAUNCHER",
-        "DPAD CHOOSE    A START    SELECT OPTIONS",
+        "DPAD CHOOSE    A START    B QUIT    SELECT OPTIONS",
         "ESC BACK    F11 FULLSCREEN    F3 SCANLINES",
         "PLAYERS  < 2 >",
         "1 PLAYER ONLY",
