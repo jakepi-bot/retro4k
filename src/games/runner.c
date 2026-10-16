@@ -33,6 +33,8 @@ typedef struct {
     float x, y, vx;
     bool  alive, on_ground;
     float squash;   /* stomp animation */
+    int   kind;     /* 0 mushroom, 1 turtle, 2 flying turtle, 3 pipe plant, 4 bullet */
+    float phase;     /* animation / bobbing */
 } Enemy;
 
 typedef struct {
@@ -45,6 +47,7 @@ typedef struct {
     float x, y, vx, vy;
     bool  alive, on_ground;
     int   hp;
+    int   kind;
     float flash;      /* brief flash after taking a hit */
     float attack;     /* countdown to the next dodgeable jump */
     float shot_cd;    /* countdown to the next fired attack  */
@@ -111,15 +114,23 @@ static void set_t(int x, int y, int t)
     if (x >= 0 && x < LW && y >= 0 && y < LH) g_tile[y][x] = (uint8_t)t;
 }
 
-static void add_enemy(int tx, int ty)
+static void add_enemy(int tx, int ty, int kind)
 {
     if (g_nen >= MAX_ENEMY) return;
     g_en[g_nen].x = (float)(tx * TILE);
     g_en[g_nen].y = (float)(ty * TILE);
-    g_en[g_nen].vx = -42.0f;
     g_en[g_nen].alive = true;
     g_en[g_nen].on_ground = false;
     g_en[g_nen].squash = 0.0f;
+    g_en[g_nen].kind = kind;
+    g_en[g_nen].phase = 0.0f;
+    switch (kind) {
+      case 1: g_en[g_nen].vx = -38.0f; break;
+      case 2: g_en[g_nen].vx = -34.0f; break;
+      case 3: g_en[g_nen].vx = 0.0f; break;
+      case 4: g_en[g_nen].vx = -90.0f; break;
+      default: g_en[g_nen].vx = -42.0f;
+    }
     g_nen++;
 }
 
@@ -129,7 +140,7 @@ typedef struct { int x0, x1; }     Span;
 typedef struct { int x, y, mush; } QBlock;
 typedef struct { int x0, x1, y; }  BrickRun;
 typedef struct { int x, h, warp; } PipeDef;
-typedef struct { int x, y; }       Spot;
+typedef struct { int x, y, k; } Spot;
 
 /* Every level is assembled from the same handful of parts, so adding one is
  * data rather than code.
@@ -217,7 +228,7 @@ static const LevelSpec LEVELS[] = {
         .p  = { {40,2,-1}, {100,2,-1} }, .np = 2,
         .c  = { {31,10},{32,10},{50,8},{70,10},{71,10},{72,10},{73,10},{90,8} }, .nc = 8,
         .e  = { {20,12},{36,12},{46,12},{64,12},{76,12},{94,12} }, .ne = 6,
-        .flag_x = -1, .boss = 1,
+        .flag_x = -1, .boss = 2,
     },
     {   /* 7 - a brick maze */
         "MAZE II",
@@ -251,7 +262,7 @@ static const LevelSpec LEVELS[] = {
         .p  = { {40,2,-1}, {100,2,-1} }, .np = 2,
         .c  = { {31,10},{32,10},{50,8},{70,10},{71,10},{72,10},{73,10},{90,8} }, .nc = 8,
         .e  = { {20,12},{36,12},{46,12},{64,12},{76,12},{94,12} }, .ne = 6,
-        .flag_x = -1, .boss = 1,
+        .flag_x = -1, .boss = 3,
     },
 };
 #define NLEVELS ((int)(sizeof LEVELS / sizeof LEVELS[0]))
@@ -343,7 +354,21 @@ static void build_level(const LevelSpec *L)
     if (L->flag_x >= 0)
         for (int y = 6; y <= 12; y++) set_t(L->flag_x, y, T_FLAG);
 
-    for (int i = 0; i < L->ne; i++) add_enemy(L->e[i].x, L->e[i].y);
+    for (int i = 0; i < L->ne; i++) {
+        int ek = L->e[i].k;
+        if (ek == 0 && g_level >= 3) {
+            if (i % 5 == 2) ek = 1;       /* turtle shell */
+            else if (i % 7 == 4) ek = 2;   /* flying turtle */
+            else if (i % 9 == 6 && g_level >= 6) ek = 4;   /* bullet */
+        }
+        add_enemy(L->e[i].x, L->e[i].y, ek);
+    }
+    if (g_level == 2) {
+        for (int i = 0; i < g_npipe; i++) {
+            if (g_pipe[i].top > 0 && g_nen < MAX_ENEMY)
+                add_enemy(g_pipe[i].x, g_pipe[i].top - 1, 3);
+        }
+    }
 
     if (L->boss) {
         g_boss.alive     = true;
@@ -352,6 +377,7 @@ static void build_level(const LevelSpec *L)
         g_boss.vx        = -34.0f;
         g_boss.vy        = 0.0f;
         g_boss.hp        = 3;
+        g_boss.kind      = L->boss ? L->boss : 1;
         g_boss.flash     = 0.0f;
         g_boss.attack    = 1.0f;
         g_boss.shot_cd   = 1.2f;
@@ -739,9 +765,10 @@ static void update_boss(float dt)
      * only challenge: you have to land one of them under the boss. */
     b->attack -= dt;
     if (b->attack <= 0.0f && b->on_ground) {
-        b->vy = -295.0f;
-        b->attack = 1.05f + (float)(r4k_rand() % 50) / 100.0f;
-        b->shot_cd = 1.2f;
+        float hop = (b->kind == 2) ? -340.0f : (b->kind == 3 ? -380.0f : -295.0f);
+        b->vy = hop;
+        b->attack = 0.95f + (float)(r4k_rand() % 40) / 100.0f;
+        b->shot_cd = (b->kind == 3) ? 0.7f : (b->kind == 2 ? 1.0f : 1.2f);
         r4k_sfx(520, 60, 40);
     }
     if (b->hit_cd > 0.0f) b->hit_cd -= dt;
@@ -792,8 +819,8 @@ static void update_boss(float dt)
             P_SCORE += 2000;
             level_cleared();
         }
-    } else if (g_invuln > 0.0f) {
-        /* still flashing from the last hit */
+    } else if (g_invuln > 0.0f || b->hit_cd > 0.0f) {
+        /* still flashing, or boss on damage cooldown */
     } else if (g_pl.big) {
         shrink_player();
     } else {
@@ -943,24 +970,39 @@ static void update_enemies(float dt)
         if (!e->alive) { if (e->squash > 0.0f) e->squash -= dt; continue; }
         if (e->x < g_cam - 96.0f || e->x > g_cam + R4K_CANVAS_W + 160.0f) continue;
 
-        e->x += e->vx * dt;
+        if (e->kind != 3) {                       /* stationary pipe plant */
+            e->x += e->vx * dt;
 
-        /* turn at a wall */
-        if (hits(e->x, e->y, 14.0f, 14.0f)) {
-            e->x -= e->vx * dt;
-            e->vx = -e->vx;
+            /* turn at a wall */
+            if (hits(e->x, e->y, 14.0f, 14.0f)) {
+                e->x -= e->vx * dt;
+                e->vx = -e->vx;
+            }
+            /* turn at a ledge unless airborne / bullet / flying */
+            if (e->kind != 2 && e->kind != 4) {
+                float ahead = (e->vx > 0.0f) ? (e->x + 16.0f) : (e->x - 2.0f);
+                if (!hits(ahead, e->y + 14.0f, 2.0f, 4.0f) && e->on_ground) {
+                    e->vx = -e->vx;
+                }
+            }
         }
-        /* turn at a ledge */
-        float ahead = (e->vx > 0.0f) ? (e->x + 16.0f) : (e->x - 2.0f);
-        if (!hits(ahead, e->y + 14.0f, 2.0f, 4.0f) && e->on_ground) {
-            e->vx = -e->vx;
-        }
-        /* gravity */
-        if (!hits(e->x, e->y + 1.0f, 14.0f, 14.0f)) {
-            e->y += 90.0f * dt;
+
+        if (e->kind == 2) {       /* flying turtle bobs instead of falling */
+            e->phase += dt * 5.0f;
+            e->y += (sinf(e->phase) * 0.45f) * (1.0f / dt) * 0.0f;
+            e->y = (float)((int)e->y / TILE) * (float)TILE + 0.4f * sinf(e->phase);
+            e->on_ground = false;
+        } else if (e->kind == 3) {
+            /* pipe plant stays planted; no gravity */
             e->on_ground = false;
         } else {
-            e->on_ground = true;
+            /* gravity */
+            if (!hits(e->x, e->y + 1.0f, 14.0f, 14.0f)) {
+                e->y += 90.0f * dt;
+                e->on_ground = false;
+            } else {
+                e->on_ground = true;
+            }
         }
 
         /* player interaction */
@@ -1299,14 +1341,52 @@ static void draw_enemy(R4KCanvas *c, const Enemy *e)
         if (e->squash > 0.0f) r4k_rect(c, sx, sy + 11, 14, 3, R4K_RGB(0x8A,0x5A,0x2C));
         return;
     }
-    r4k_rect(c, sx, sy + 2, 14, 12, R4K_RGB(0x9A,0x5A,0x2C));
-    r4k_rect(c, sx + 1, sy, 12, 4, R4K_RGB(0xC0,0x82,0x4A));
-    r4k_rect(c, sx + 2, sy + 5, 4, 4, R4K_RGB(0xF2,0xF6,0xFF));
-    r4k_rect(c, sx + 8, sy + 5, 4, 4, R4K_RGB(0xF2,0xF6,0xFF));
-    r4k_px(c, sx + 4, sy + 6, R4K_RGB(0x10,0x14,0x1C));
-    r4k_px(c, sx + 10, sy + 6, R4K_RGB(0x10,0x14,0x1C));
-    r4k_rect(c, sx + 1, sy + 12, 4, 2, R4K_RGB(0x5A,0x32,0x14));
-    r4k_rect(c, sx + 9, sy + 12, 4, 2, R4K_RGB(0x5A,0x32,0x14));
+    switch (e->kind) {
+    case 1: { /* shell-backed turtle */
+        r4k_rect(c, sx, sy + 4, 14, 10, R4K_RGB(0x3A,0x7A,0x3E));
+        r4k_rect(c, sx + 2, sy + 4, 10, 2, R4K_RGB(0x52,0xA8,0x58));
+        r4k_rect(c, sx + 3, sy + 2, 8, 4, R4K_RGB(0xD0,0xE2,0x60));
+        r4k_rect(c, sx + 4, sy + 3, 2, 2, R4K_RGB(0x10,0x14,0x1C));
+        r4k_rect(c, sx + 8, sy + 3, 2, 2, R4K_RGB(0x10,0x14,0x1C));
+        r4k_rect(c, sx + 2, sy + 13, 4, 1, R4K_RGB(0x4A,0x2C,0x18));
+        r4k_rect(c, sx + 9, sy + 13, 4, 1, R4K_RGB(0x4A,0x2C,0x18));
+        break;
+    }
+    case 2: { /* airborne turtle */
+        r4k_rect(c, sx, sy + 2, 14, 11, R4K_RGB(0x3A,0x7A,0x3E));
+        r4k_rect(c, sx + 1, sy - 2, 5, 4, R4K_RGB(0xB0,0xC4,0xFF));
+        r4k_rect(c, sx + 8, sy - 2, 5, 4, R4K_RGB(0xB0,0xC4,0xFF));
+        r4k_rect(c, sx + 3, sy, 8, 4, R4K_RGB(0xD0,0xE2,0x60));
+        r4k_px(c, sx + 4, sy + 1, R4K_RGB(0x10,0x14,0x1C));
+        r4k_px(c, sx + 9, sy + 1, R4K_RGB(0x10,0x14,0x1C));
+        break;
+    }
+    case 3: { /* piranha plant in a pipe */
+        r4k_rect(c, sx + 5, sy + 5, 4, 9, R4K_RGB(0x3A,0x7A,0x30));
+        r4k_rect(c, sx + 3, sy, 8, 6, R4K_RGB(0xD6,0x60,0x3A));
+        r4k_rect(c, sx + 4, sy + 1, 2, 2, R4K_RGB(0xF0,0x80,0x54));
+        r4k_rect(c, sx + 8, sy + 1, 2, 2, R4K_RGB(0xF0,0x80,0x54));
+        break;
+    }
+    case 4: { /* bullet */
+        r4k_rect(c, sx + 2, sy + 2, 10, 10, R4K_RGB(0x2E,0x2A,0x2E));
+        r4k_rect(c, sx + 4, sy + 4, 6, 6, R4K_RGB(0x66,0x66,0x70));
+        break;
+    }
+    default: { /* mushroom goomba */
+        /* rounded cap + small eyes and a moustache; no protruding chin
+         * "tusks" */
+        r4k_rect(c, sx + 2, sy + 2, 10, 12, R4K_RGB(0x9A,0x5A,0x2C));
+        r4k_rect(c, sx + 1, sy, 12, 4, R4K_RGB(0xC0,0x82,0x4A));
+        r4k_rect(c, sx + 3, sy + 3, 8, 2, R4K_RGB(0xC8,0x74,0x42));
+        r4k_px(c, sx + 4, sy + 3, R4K_RGB(0x10,0x14,0x1C));
+        r4k_px(c, sx + 9, sy + 3, R4K_RGB(0x10,0x14,0x1C));
+        r4k_rect(c, sx + 3, sy + 5, 6, 1, R4K_RGB(0xC0,0x82,0x4A));
+        r4k_rect(c, sx + 1, sy + 13, 4, 1, R4K_RGB(0x5A,0x32,0x14));
+        r4k_rect(c, sx + 9, sy + 13, 4, 1, R4K_RGB(0x5A,0x32,0x14));
+        break;
+    }
+    }
 }
 
 static void draw_boss(R4KCanvas *c)
@@ -1316,10 +1396,16 @@ static void draw_boss(R4KCanvas *c)
     if (sx < -40 || sx > R4K_CANVAS_W + 40) return;
 
     bool lit = (g_boss.flash > 0.0f) && ((((int)(g_boss.flash * 30.0f)) & 1) != 0);
-    uint32_t body = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x6A,0x2E,0x8C);
-    uint32_t trim = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x3C,0x18,0x52);
-    uint32_t eye  = R4K_RGB(0xEC,0xC4,0x48);
+    uint32_t body, trim;
+    if (g_boss.kind == 2) { body = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x23,0x80,0x46); trim = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x12,0x48,0x24); }
+    else if (g_boss.kind == 3) { body = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x28,0x58,0xA0); trim = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x10,0x28,0x48); }
+    else { body = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x6A,0x2E,0x8C); trim = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x3C,0x18,0x52); }
+    uint32_t eye = R4K_RGB(0xEC,0xC4,0x48);
 
+    if (g_boss.hit_cd <= 0.0f) {
+        r4k_frame(c, sx - 2, sy - 2, 26, 24, R4K_RGB(0x5C,0xC9,0x6E));
+        r4k_frame(c, sx - 3, sy - 3, 28, 26, R4K_RGB(0x3A,0x7A,0x3E));
+    }
     r4k_rect(c, sx + 1, sy + 4, 20, 18, body);
     r4k_rect(c, sx + 3, sy,     16,  6, trim);        /* crown */
     r4k_px(c, sx + 4, sy + 1, body);
@@ -1349,7 +1435,10 @@ static void draw_powerup(R4KCanvas *c)
 
 static void runner_draw(R4KCanvas *c)
 {
-    r4k_gradient(c, R4K_RGB(0x4A,0x84,0xD8), R4K_RGB(0xA8,0xD0,0xF0));
+    uint32_t top = R4K_RGB(0x4A,0x84,0xD8), bot = R4K_RGB(0xA8,0xD0,0xF0);
+    if (g_level >= 6) { top = R4K_RGB(0x2A,0x3A,0x70); bot = R4K_RGB(0x60,0x78,0xA8); }
+    else if (g_level >= 3) { top = R4K_RGB(0x2C,0x3E,0x6A); bot = R4K_RGB(0x5C,0x6C,0x98); }
+    r4k_gradient(c, top, bot);
 
     /* distant hills, so scrolling is visible */
     for (int i = 0; i < 8; i++) {
@@ -1396,7 +1485,7 @@ static void runner_draw(R4KCanvas *c)
         if (!g_bshot[k].alive) continue;
         int bsx = (int)(g_bshot[k].x - g_cam);
         if (bsx < -8 || bsx > R4K_CANVAS_W + 8) continue;
-        r4k_rect(c, bsx - 2, (int)g_bshot[k].y - 2, 4, 4, R4K_RGB(0xEC,0xC4,0x48));
+        r4k_rect(c, bsx - 2, (int)g_bshot[k].y - 2, 4, 4, R4K_RGB(0xE2,0x3E,0x32));
     }
 
     draw_powerup(c);
