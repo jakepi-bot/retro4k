@@ -126,6 +126,18 @@ done
 [ "$pipe_ok" = "3" ] || fail "a DOWN press on a pipe only worked $pipe_ok of 3 times"
 echo "  DOWN on a pipe warps to its partner, on any frame the press lands"
 
+echo "== BRICK RUNNER: no level contains an impassable wall =="
+# A wall is impassable if it is stacked on the ground and taller than the 61px
+# jump, or if it is a ceiling leaving under 16px of headroom. Level 3 shipped
+# with a brick sitting on a 3-high pipe: a 64px wall, and the player was stuck
+# against it forever.
+for L in 1 2 3 4; do
+  line=$("$BIN" --game runner --level $L --seed 42 --frames 2 --debug 1 2>&1 | tail -1)
+  b=$(echo "$line" | grep -o 'blocked=[0-9]*' | cut -d= -f2)
+  [ "$b" = "0" ] || fail "level $L has $b column(s) no player can pass"
+  echo "  level $L: every column is passable"
+done
+
 echo "== BRICK RUNNER: four levels, and the flag moves you on =="
 ok=0
 for s in 42 7 1 123; do

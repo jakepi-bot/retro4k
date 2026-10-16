@@ -470,7 +470,9 @@ static void draw_bottle(R4KCanvas *c, Game *G, int idx)
 static void draw_hud(R4KCanvas *c, Game *G, int idx)
 {
     char buf[48];
-    int lx = g_two ? (idx == 0 ? 6 : 320 - 6 - 52) : 12;
+    /* Player 2's bottle runs to x=268, so the HUD has to clear it — at 262 it
+     * was drawn straight over the bottle. */
+    int lx = g_two ? (idx == 0 ? 6 : 272) : 12;
 
     r4k_text(c, lx, 62, "SCORE", R4K_RGB(0x6C,0x77,0x8C), 1);
     snprintf(buf, sizeof buf, "%d", G->score);

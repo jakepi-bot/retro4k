@@ -82,6 +82,7 @@ static int    g_score[2], g_coins, g_lives[2];
 static float  g_time_left;
 static float  g_invuln;    /* grace period after shrinking */
 static float  g_cleared_t; /* >0 while the course-clear pause shows */
+static int    g_blocked;   /* columns no player can pass, per level */
 static bool   g_won, g_dead;
 static float  g_dead_timer;
 static bool   g_two;      /* two players, taking turns   */
@@ -158,7 +159,9 @@ static const LevelSpec LEVELS[] = {
         .gaps = { {30,32}, {62,64}, {88,91}, {112,113} }, .ngaps = 4,
         .q  = { {18,9,1}, {44,9,0}, {70,9,1}, {98,9,0}, {124,9,0} }, .nq = 5,
         .b  = { {24,28,9}, {52,58,9}, {76,82,9}, {116,120,9} }, .nb = 4,
-        .p  = { {14,3,3}, {38,2,-1}, {56,2,-1}, {94,2,-1}, {128,2,-1} }, .np = 5,
+        /* The pipe must not sit immediately before a pit: clearing it lands you
+         * in the pit. It was at 60, with the gap at 62-64. */
+        .p  = { {14,3,3}, {38,2,-1}, {68,2,-1}, {94,2,-1}, {128,2,-1} }, .np = 5,
         .c  = { {31,10},{32,10},{44,8},{62,10},{63,10},{64,10},{70,8},{88,10},{89,10},
                 {112,9},{113,9},{124,8} }, .nc = 12,
         .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{68,12},{78,12},
@@ -171,7 +174,7 @@ static const LevelSpec LEVELS[] = {
         .q  = { {12,9,1}, {40,9,0}, {66,9,1}, {84,9,0}, {110,9,0} }, .nq = 5,
         .b  = { {18,24,9}, {30,36,9}, {44,50,9}, {60,65,9}, {67,72,9},
                 {78,82,9}, {88,94,9}, {102,108,9}, {114,120,9} }, .nb = 9,
-        .p  = { {34,2,2}, {80,3,-1}, {126,2,-1} }, .np = 3,
+        .p  = { {39,2,2}, {84,3,-1}, {126,2,-1} }, .np = 3,
         .c  = { {27,10},{28,10},{40,8},{54,10},{55,10},{56,10},{66,8},{84,8},
                 {96,10},{97,10},{98,10},{110,8} }, .nc = 12,
         .e  = { {20,12},{22,12},{32,12},{38,12},{46,12},{52,12},{64,12},
@@ -190,6 +193,44 @@ static const LevelSpec LEVELS[] = {
     },
 };
 #define NLEVELS ((int)(sizeof LEVELS / sizeof LEVELS[0]))
+
+/* Whether a tile blocks movement. Declared up here because build_level needs it
+ * for the reachability check below. */
+static bool is_solid_t(int t)
+{
+    return t == T_GROUND || t == T_BRICK || t == T_QUESTION ||
+           t == T_USED   || t == T_PIPE   || t == T_QMUSH;
+}
+
+/* Can the player physically get past this column at all?
+ *
+ * Either they can jump onto whatever is stacked on the ground (61px is the
+ * most a small player has), or there is a ceiling with at least 16px of
+ * headroom under it. Anything else is a wall nobody can pass — which is what a
+ * brick sitting on a 3-high pipe was: a 64px wall, and the player was stuck
+ * against it forever. The threshold matches the jump.
+ *
+ * This is a floor on reachability, not a difficulty judgement: it says a wall
+ * is not impossible, not that the level is easy. */
+static bool column_passable(int x)
+{
+    if (g_tile[12][x] != T_EMPTY && is_solid_t(g_tile[12][x])) {
+        int t = 12;
+        while (t > 0 && is_solid_t(g_tile[t - 1][x])) t--;
+        return (208 - t * TILE) <= 61;
+    }
+    for (int y = 12; y >= 0; y--)
+        if (is_solid_t(g_tile[y][x]))
+            return (208 - (y + 1) * TILE) >= 16;
+    return true;
+}
+
+static int count_impassable_columns(void)
+{
+    int n = 0;
+    for (int x = 0; x < LW; x++) if (!column_passable(x)) n++;
+    return n;
+}
 
 static void build_level(const LevelSpec *L)
 {
@@ -227,6 +268,19 @@ static void build_level(const LevelSpec *L)
 
     for (int i = 0; i < L->nc; i++) set_t(L->c[i].x, L->c[i].y, T_COIN);
 
+    /* Never leave a block sitting directly on top of a pipe. A 3-high pipe is
+     * 48px and a block on row 9 adds another 16, making a 64px wall — and a
+     * small player can only jump 61px, so the level cannot be finished. Level 3
+     * shipped with exactly that and the player got stuck against it forever.
+     * Clearing the row above every pipe makes that unrepresentable. */
+    for (int i = 0; i < g_npipe; i++) {
+        int above = g_pipe[i].top - 1;
+        if (above >= 0) {
+            set_t(g_pipe[i].x, above, T_EMPTY);
+            set_t(g_pipe[i].x + 1, above, T_EMPTY);
+        }
+    }
+
     if (L->flag_x >= 0)
         for (int y = 6; y <= 12; y++) set_t(L->flag_x, y, T_FLAG);
 
@@ -242,6 +296,8 @@ static void build_level(const LevelSpec *L)
         g_boss.flash     = 0.0f;
         g_boss.on_ground = false;
     }
+
+    g_blocked = count_impassable_columns();
 }
 
 static const char *level_name(void)
@@ -255,8 +311,7 @@ static const char *level_name(void)
 
 static bool solid_tile(int t)
 {
-    return t == T_GROUND || t == T_BRICK || t == T_QUESTION ||
-           t == T_USED   || t == T_PIPE   || t == T_QMUSH;
+    return is_solid_t(t);
 }
 
 static bool solid_at(int tx, int ty)
@@ -894,7 +949,10 @@ static void next_turn(void)
 static void runner_update(const R4KPad *pads, int npads, float dt)
 {
     (void)npads;
-    const R4KPad *p = &pads[0];
+    /* Whose controller is live. With two players taking turns this has to
+     * follow the turn — reading pads[0] unconditionally meant player 1's pad
+     * drove player 2's character on player 2's turn. */
+    const R4KPad *p = &pads[g_two ? g_turn : 0];
     R4KPad aipad;
     if (r4k_demo()) { ai_input(&aipad); p = &aipad; }
 
@@ -1213,7 +1271,15 @@ static void runner_draw(R4KCanvas *c)
         int pxx = g_pipe[g_pipe_draw].x, ptt = g_pipe[g_pipe_draw].top;
         for (int k = 0; k < 2; k++) {
             int sx2 = (int)((pxx + k) * TILE - g_cam);
-            if (sx2 > -TILE && sx2 < R4K_CANVAS_W) draw_pipe(c, pxx + k, ptt, sx2, ptt * TILE);
+            if (sx2 <= -TILE || sx2 >= R4K_CANVAS_W) continue;
+            /* Two rows, not one: the sink is PL_H+4 = 20px, which is deeper than
+             * a single 16px tile, so one row left the player's legs drawn over
+             * the pipe's shaft below the rim. */
+            for (int r = 0; r <= 1; r++) {
+                if (ptt + r >= LH) break;
+                if (g_tile[ptt + r][pxx + k] != T_PIPE) break;
+                draw_pipe(c, pxx + k, ptt + r, sx2, (ptt + r) * TILE);
+            }
         }
     }
 
@@ -1287,6 +1353,10 @@ static void runner_debug(char *out, size_t n)
              count_tiles(T_BRICK), count_tiles(T_QUESTION) + count_tiles(T_QMUSH),
              count_tiles(T_USED), g_npipe, g_pipe_dir, pipe_stand_on(),
              g_level + 1, g_cleared_t, (int)g_boss.alive, g_boss.hp);
+    {
+        size_t l = strlen(out);
+        snprintf(out + l, n > l ? n - l : 0, " blocked=%d", g_blocked);
+    }
     if (g_boss.alive) {
         size_t l = strlen(out);
         snprintf(out + l, n > l ? n - l : 0, " bossx=%.1f bossy=%.1f vy=%.1f", g_boss.x, g_boss.y, g_pl.vy);
