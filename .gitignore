@@ -1,0 +1,14 @@
+# build output
+build/
+build-*/
+dist/
+
+# vendored SDL2 for cross builds (large, and re-fetchable)
+third_party/sdl2-mingw/
+
+# editors / OS noise
+*.o
+*.obj
+*.exe
+*.dll
+.DS_Store

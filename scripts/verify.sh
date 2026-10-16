@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Headless verification: proves the games render, are deterministic, and that
+# each game's logic actually progresses. Exits non-zero on failure.
+#
+#   scripts/verify.sh [path-to-binary]
+set -euo pipefail
+
+BIN="${1:-./build/retro4k}"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+fail() { echo "  FAIL: $*"; exit 1; }
+
+echo "== games registered =="
+"$BIN" --list-games | sed 's/^/  /'
+
+echo "== the launcher renders =="
+"$BIN" --frames 1 --shot "$TMP/launcher.ppm" >/dev/null 2>&1
+python3 tools/inspect.py stats "$TMP/launcher.ppm" | sed 's/^/  /'
+
+echo "== every game is deterministic for a given seed =="
+for g in drop capsule runner; do
+  "$BIN" --game "$g" --seed 7 --frames 600 --shot "$TMP/$g.a.ppm" --shot-at 599 >/dev/null 2>&1
+  "$BIN" --game "$g" --seed 7 --frames 600 --shot "$TMP/$g.b.ppm" --shot-at 599 >/dev/null 2>&1
+  cmp -s "$TMP/$g.a.ppm" "$TMP/$g.b.ppm" || fail "$g is not deterministic"
+  echo "  $g deterministic"
+done
+
+echo "== frame fingerprints (must match across platforms) =="
+for g in drop capsule runner; do
+  "$BIN" --game "$g" --demo --seed 42 --frames 1400 --shot "$TMP/$g.ppm" --shot-at 1399 >/dev/null 2>&1
+  printf "  %-8s %s\n" "$g" "$(sha256sum "$TMP/$g.ppm" | cut -c1-16)"
+done
+
+# Note: capture the output first, then grep it. Piping straight into `grep -q`
+# lets grep exit on the first match, which SIGPIPEs the game and — under
+# pipefail — fails the whole pipeline even though the check succeeded.
+# These checks ask whether the GAME LOGIC can reach a state — not whether the
+# demo AI is strong. A greedy bot tops out on some seeds, so try a few.
+echo "== BRICK RUNNER can reach the flag =="
+ok=0
+for s in 42 7 1; do
+  out="$("$BIN" --game runner --demo --seed "$s" --frames 14000 --debug 1000 2>&1 || true)"
+  if grep -q "won=1" <<<"$out"; then ok=1; echo "  reached the flag (seed $s)"; break; fi
+done
+[ "$ok" = 1 ] || fail "the platformer never reached the flag"
+
+echo "== DROP ZONE can clear lines =="
+ok=0
+for s in 42 7 1; do
+  out="$("$BIN" --game drop --demo --seed "$s" --frames 9000 --debug 1000 2>&1 || true)"
+  if grep -qE "ln=[1-9]" <<<"$out"; then ok=1; echo "  lines cleared (seed $s)"; break; fi
+done
+[ "$ok" = 1 ] || fail "no line was ever cleared"
+
+echo "== CAPSULE CLASH can clear viruses =="
+ok=0
+for s in 999 1 123 42; do
+  out="$("$BIN" --game capsule --demo --seed "$s" --frames 9000 --debug 1000 2>&1 || true)"
+  if grep -qE "viruses=[0-7]" <<<"$out"; then ok=1; echo "  viruses cleared (seed $s)"; break; fi
+done
+[ "$ok" = 1 ] || fail "no virus was ever cleared"
+
+echo
+echo "ALL CHECKS PASSED"

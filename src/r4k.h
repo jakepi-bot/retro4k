@@ -1,0 +1,103 @@
+/* retro4k — a tiny from-scratch game engine.
+ * Fixed 320x240 virtual canvas, integer-scaled to the window, so a 4K panel
+ * gets a perfectly clean 9x. Everything drawn here is original.
+ */
+#ifndef R4K_H
+#define R4K_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include <stddef.h>
+
+#define R4K_CANVAS_W 320
+#define R4K_CANVAS_H 240
+#define R4K_MAX_PADS 2
+
+enum {
+    R4K_UP = 0, R4K_DOWN, R4K_LEFT, R4K_RIGHT,
+    R4K_A, R4K_B, R4K_START, R4K_SELECT, R4K_L, R4K_R,
+    R4K_BTN_COUNT
+};
+
+typedef struct {
+    bool held[R4K_BTN_COUNT];    /* down right now            */
+    bool pressed[R4K_BTN_COUNT]; /* went down this frame      */
+} R4KPad;
+
+typedef struct {
+    int w, h;
+    uint32_t *px;                /* 0xAARRGGBB, row major     */
+} R4KCanvas;
+
+typedef struct {
+    const char *id;
+    const char *title;
+    const char *subtitle;
+    const char *hint;
+    void (*init)(void);
+    void (*update)(const R4KPad *pads, int npads, float dt);
+    void (*draw)(R4KCanvas *c);
+    void (*shutdown)(void);
+    /* optional: one line of game state for --debug, for automated checks */
+    void (*debug)(char *out, size_t n);
+} R4KGame;
+
+#define R4K_RGB(r,g,b) (0xFF000000u | ((uint32_t)(r) << 16) | \
+                        ((uint32_t)(g) << 8) | (uint32_t)(b))
+#define R4K_RGBA(r,g,b,a) (((uint32_t)(a) << 24) | ((uint32_t)(r) << 16) | \
+                           ((uint32_t)(g) << 8) | (uint32_t)(b))
+
+/* --- drawing ------------------------------------------------------------ */
+void r4k_clear(R4KCanvas *c, uint32_t col);
+void r4k_px(R4KCanvas *c, int x, int y, uint32_t col);
+void r4k_rect(R4KCanvas *c, int x, int y, int w, int h, uint32_t col);
+void r4k_frame(R4KCanvas *c, int x, int y, int w, int h, uint32_t col);
+void r4k_hline(R4KCanvas *c, int x, int y, int w, uint32_t col);
+void r4k_vline(R4KCanvas *c, int x, int y, int h, uint32_t col);
+void r4k_gradient(R4KCanvas *c, uint32_t top, uint32_t bot);
+
+/* --- text: built-in 5x7 pixel font, no external dependency -------------- */
+int  r4k_text_w(const char *s, int scale);
+void r4k_text(R4KCanvas *c, int x, int y, const char *s, uint32_t col, int scale);
+void r4k_text_center(R4KCanvas *c, int cx, int y, const char *s, uint32_t col, int scale);
+
+/* --- sprites: rows of chars mapped through an ink table ----------------- */
+typedef struct { char ch; uint32_t col; } R4KInk;
+
+void r4k_sprite(R4KCanvas *c, const char *const *rows, int w, int h,
+                int x, int y, const R4KInk *inks, int ninks,
+                int scale, bool flip_x);
+
+/* --- audio: original square-wave synth --------------------------------- */
+void r4k_sfx(int freq_hz, int ms, int vol_pct);
+void r4k_jingle(const int *freqs, const int *durs, int n);
+
+/* --- launcher ---------------------------------------------------------- */
+typedef struct {
+    int   selected;
+    float anim;
+} R4KLauncher;
+
+void r4k_launcher_init(R4KLauncher *l);
+void r4k_launcher_update(R4KLauncher *l, const R4KPad *pads, int npads,
+                         float dt, int *launch);
+void r4k_launcher_draw(R4KLauncher *l, R4KCanvas *c,
+                       const R4KGame **games, int ngames);
+
+/* --- engine ------------------------------------------------------------ */
+int r4k_main(const R4KGame **games, int ngames, int argc, char **argv);
+
+/* Games seed from this so a run can be made reproducible with --seed. */
+unsigned r4k_seed(void);
+
+/* True with --demo: games play themselves (attract mode). */
+bool r4k_demo(void);
+
+/* Deterministic PRNG. The C library's rand() is implementation-defined, so
+ * glibc and msvcrt produce different sequences from the same seed and the
+ * games would not match across platforms. This one is ours. */
+void     r4k_srand(unsigned seed);
+uint32_t r4k_rand(void);
+int      r4k_rand_below(int n);
+
+#endif /* R4K_H */

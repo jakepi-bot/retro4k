@@ -1,0 +1,62 @@
+name: build
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev cmake build-essential
+      - name: build + verify
+        run: ./scripts/build-linux.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retro4k-linux
+          path: build/retro4k
+
+  windows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake build-essential gcc-mingw-w64-x86-64
+          # the vendored SDL2 for mingw is gitignored, so fetch it here
+          curl -fsSL -o /tmp/sdl2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.tar.gz
+          mkdir -p third_party/sdl2-mingw
+          tar xzf /tmp/sdl2.tar.gz -C third_party/sdl2-mingw
+      - name: build
+        run: |
+          cmake -S . -B build-win -DCMAKE_TOOLCHAIN_FILE=toolchains/mingw64.cmake -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-win -j4
+      - name: stage runtime
+        run: |
+          mkdir -p dist/retro4k-windows
+          cp build-win/retro4k.exe dist/retro4k-windows/
+          cp third_party/sdl2-mingw/SDL2-2.32.10/x86_64-w64-mingw32/bin/SDL2.dll dist/retro4k-windows/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retro4k-windows
+          path: dist/retro4k-windows
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: brew install sdl2 cmake pkg-config || true
+      - name: build the .app and verify
+        run: ./scripts/build-macos.sh
+      - name: zip the app
+        run: |
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent "Retro 4K.app" dist/retro4k-macos-app.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: retro4k-macos
+          path: dist/retro4k-macos-app.zip
