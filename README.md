@@ -3,9 +3,9 @@
 Three games and a launcher, written from scratch in C11 on SDL2.
 
 No ROMs, no emulation, no third-party game code. The engine, the sprites, the
-levels and the sound are all in this repository, and the games are original
-work that plays like the classics they are modelled on rather than copies of
-them.
+levels, the music and the sound effects are all in this repository, and the
+games are original work that plays like the classics they are modelled on
+rather than copies of them.
 
 ```
   RETRO 4K
@@ -17,11 +17,14 @@ them.
 
 ## The games
 
-| | id | what it is |
-|---|---|---|
-| **DROP ZONE** | `drop` | Falling blocks, 10x20 well, seven pieces, four rotations, line clears, speed ramp. **Two players at once**, side by side. |
-| **CAPSULE CLASH** | `capsule` | Two-tone capsules drop into a bottle. Four or more of one colour in a line clears, and viruses count toward the run. Chain clears score more. Levels add viruses. |
-| **BRICK RUNNER** | `runner` | Side-scrolling platformer: acceleration, friction, variable-height jumps, coyote time, stompable enemies, coins, question blocks, pits, a flagpole. |
+| | id | players | what it is |
+|---|---|---|---|
+| **DROP ZONE** | `drop` | 1 or 2 | Falling blocks, 10x20 well, seven pieces, four rotations, line clears, speed ramp. Two wells side by side. |
+| **CAPSULE CLASH** | `capsule` | 1 or 2 | Two-tone capsules drop into a bottle. Four or more of one colour in a line clears, and viruses count toward the run. Chains score more. Two bottles head to head. |
+| **BRICK RUNNER** | `runner` | 1 or 2 | Side-scrolling platformer: acceleration, friction, variable-height jumps, coyote time, stompable enemies, coins, question blocks, pits, a flagpole. Two players take turns. |
+
+Each game has an original chiptune theme, and matches in CAPSULE CLASH flash,
+shrink and fade out rather than vanishing.
 
 ## Controls
 
@@ -36,8 +39,15 @@ them.
 Any SDL-compatible **gamepad works**: d-pad or left stick to move, A/B to act,
 Start/Select. Two controllers give two players.
 
-Launcher and global keys: `Esc` back to the launcher (or quit from it),
-`F11` fullscreen, `F3` scanlines on/off.
+On the launch screen: d-pad picks a game, up/down moves to the **players** row
+(1 or 2), `A` starts, `SELECT` opens **options**.
+
+Options — `SELECT` on the launch screen, `START` in a game — cover resume,
+scanlines, fullscreen, music on/off, music volume, sound volume and quit. That
+is the whole controller route, so fullscreen and scanlines need no keyboard.
+
+`Esc` back to the launcher (quit from the launcher), `F11` fullscreen,
+`F3` scanlines.
 
 ## Cross-platform
 
@@ -74,6 +84,11 @@ checks real behaviour, not just that the code compiles:
 
 - the launcher renders, with real distinct colours in the frame;
 - each game is **deterministic** for a given `--seed` (two runs, byte-identical frames);
+- the **music engine produces sound** — a second is rendered through the real
+  audio callback and silence fails the run;
+- **no launch-screen label overflows** — checked as arithmetic (`--selfcheck`)
+  and by measuring the rendered frame for text in the gutters between tiles;
+- every game behaves differently in **1P and 2P**;
 - **BRICK RUNNER** can be played to the flag — a demo AI runs the whole level;
 - **DROP ZONE** actually clears lines (and levels up);
 - **CAPSULE CLASH** actually clears viruses;
