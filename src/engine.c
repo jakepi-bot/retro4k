@@ -74,6 +74,7 @@ typedef struct {
     int   debug_every;
     bool  audio_selftest;
     bool  present_info;
+    bool  write_failed;  /* a --shot/--shot-dir write did not land */
     int   frames;
     int   start_game;   /* index or -1 */
     ScriptStep script[MAX_SCRIPT];
@@ -310,19 +311,20 @@ static void menu_draw(R4KCanvas *c)
 
 /* ----------------------------------------------------------- presentation */
 
-static void write_ppm(const char *path, const R4KCanvas *c)
+static bool write_ppm(const char *path, const R4KCanvas *c)
 {
     FILE *f = fopen(path, "wb");
-    if (!f) return;
-    fprintf(f, "P6\n%d %d\n255\n", c->w, c->h);
-    for (int i = 0; i < c->w * c->h; i++) {
+    if (!f) return false;
+    bool ok = fprintf(f, "P6\n%d %d\n255\n", c->w, c->h) > 0;
+    for (int i = 0; i < c->w * c->h && ok; i++) {
         uint32_t v = c->px[i];
         unsigned char rgb[3] = { (unsigned char)((v >> 16) & 0xFF),
                                  (unsigned char)((v >> 8) & 0xFF),
                                  (unsigned char)(v & 0xFF) };
-        fwrite(rgb, 1, 3, f);
+        if (fwrite(rgb, 1, 3, f) != 3) ok = false;
     }
-    fclose(f);
+    if (fclose(f) != 0) ok = false;
+    return ok;
 }
 
 /* Largest whole multiple of the canvas that fits inside w x h. */
@@ -559,6 +561,11 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
 
+    /* The renderer defaults to BLENDMODE_NONE, which makes the alpha in a draw
+     * colour meaningless: the scanline overlay painted solid black instead of
+     * darkening the image, and translucent overlays came out opaque. */
+    SDL_SetRenderDrawBlendMode(g_ren, SDL_BLENDMODE_BLEND);
+
     if (app.present_info) {
         int rc = present_info();
         SDL_DestroyRenderer(g_ren);
@@ -597,10 +604,13 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
                         app.quit = true;
                     }
                 } else if (sym == SDLK_F11) {
-                    app.fullscreen = !app.fullscreen;
-                    SDL_SetWindowFullscreen(g_win, app.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+                    /* Toggle the SHARED setting, not a private copy. app.*
+                     * was a second source of truth that nothing read, so F11
+                     * appeared to do nothing to the options menu and the menu
+                     * could re-apply a stale value over it. */
+                    r4k_set_fullscreen(!r4k_fullscreen());
                 } else if (sym == SDLK_F3) {
-                    app.scanlines = !app.scanlines;
+                    r4k_set_scanlines(!r4k_scanlines());
                 }
             }
             else if (e.type == SDL_CONTROLLERDEVICEADDED) open_controllers();
@@ -682,13 +692,24 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
 
         if (app.headless) {
             if (app.shot && app.frames == app.shot_at) {
-                write_ppm(app.shot, &g_canvas);
-                fprintf(stderr, "[retro4k] wrote %s at frame %d\n", app.shot, app.frames);
+                /* Report the truth. This used to print "wrote <path>" even when
+                 * the open had failed, so a test reading the screenshot would
+                 * carry on against a file that was never created. */
+                if (write_ppm(app.shot, &g_canvas)) {
+                    fprintf(stderr, "[retro4k] wrote %s at frame %d\n", app.shot, app.frames);
+                } else {
+                    fprintf(stderr, "[retro4k] FAILED to write %s at frame %d\n",
+                            app.shot, app.frames);
+                    app.write_failed = true;
+                }
             }
             if (app.shot_dir && app.shot_every > 0 && app.frames % app.shot_every == 0) {
                 char path[512];
                 snprintf(path, sizeof path, "%s/frame-%05d.ppm", app.shot_dir, app.frames);
-                write_ppm(path, &g_canvas);
+                if (!write_ppm(path, &g_canvas)) {
+                    fprintf(stderr, "[retro4k] FAILED to write %s\n", path);
+                    app.write_failed = true;
+                }
             }
             if (app.frames + 1 >= app.limit) break;
         } else {
@@ -703,5 +724,7 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
     if (g_ren) SDL_DestroyRenderer(g_ren);
     if (g_win) SDL_DestroyWindow(g_win);
     SDL_Quit();
-    return 0;
+    /* A screenshot that did not land is a failed run, not a quiet one: a test
+     * that reads the file must not be told everything was fine. */
+    return app.write_failed ? 1 : 0;
 }

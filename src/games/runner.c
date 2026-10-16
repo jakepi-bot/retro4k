@@ -360,11 +360,17 @@ static void reset_player(bool full)
     g_cleared_t = 0.0f;
     for (int i = 0; i < MAX_PART; i++) g_part[i].life = 0.0f;
     g_cam = 0.0f;
+    /* Every life gets a fresh timer.
+     *
+     * This assignment used to sit inside the `full` branch only, so dying on a
+     * time-out respawned the player at timer 0 — they re-died on the very next
+     * frame, lost all three lives in about three seconds, and the game silently
+     * restarted without them ever getting to play. */
+    g_time_left = 300.0f;
     if (full) {
         g_lives[0] = g_lives[1] = 3;
         g_score[0] = g_score[1] = 0;
         g_coins = 0;
-        g_time_left = 300.0f;
         g_turn = 0;
     }
     g_dead = false;
