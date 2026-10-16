@@ -26,9 +26,18 @@ for g in drop capsule runner; do
 done
 
 echo "== frame fingerprints (must match across platforms) =="
+# macOS has no sha256sum, only shasum. Getting this wrong silently printed
+# empty hashes on macOS and made the cross-platform claim meaningless.
+hash_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -c1-16
+  else
+    shasum -a 256 "$1" | cut -c1-16
+  fi
+}
 for g in drop capsule runner; do
   "$BIN" --game "$g" --demo --seed 42 --frames 1400 --shot "$TMP/$g.ppm" --shot-at 1399 >/dev/null 2>&1
-  printf "  %-8s %s\n" "$g" "$(sha256sum "$TMP/$g.ppm" | cut -c1-16)"
+  printf "  %-8s %s\n" "$g" "$(hash_of "$TMP/$g.ppm")"
 done
 
 # Note: capture the output first, then grep it. Piping straight into `grep -q`
