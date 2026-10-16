@@ -80,11 +80,17 @@ typedef struct {
     const R4KStep *lead; int lead_len;
     const R4KStep *bass; int bass_len;
     int     step_ms;     /* one step lasts this many ms       */
-    uint8_t lead_duty;   /* pulse width %; 25 is the classic  */
+    uint8_t lead_duty;   /* pulse width %; 50 is mellow, 12 thin */
+    /* optional busier variation, used as a game heats up */
+    const R4KStep *lead2; int lead2_len;
+    const R4KStep *bass2; int bass2_len;
 } R4KTune;
 
 void r4k_music_play(const R4KTune *t);
 void r4k_music_stop(void);
+/* 0 = the calm section, 1 = the busy one. Channels switch at a step boundary,
+ * so the change never lands mid-note. */
+void r4k_music_intensity(int busy);
 void r4k_set_music_enabled(bool on);
 bool r4k_music_enabled(void);
 void r4k_set_music_volume(int pct);

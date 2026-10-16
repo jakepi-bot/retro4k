@@ -65,6 +65,37 @@ done
 # pipefail — fails the whole pipeline even though the check succeeded.
 # These checks ask whether the GAME LOGIC can reach a state — not whether the
 # demo AI is strong. A greedy bot tops out on some seeds, so try a few.
+echo "== BRICK RUNNER: mushrooms, growing, and breaking bricks =="
+
+grow=$("$BIN" --game runner --players 1 --seed 42 --frames 240 \
+       --script "1-95:right,68-76:a" --debug 220 2>&1 | tail -1)
+case "$grow" in
+  *"big=1"*) echo "  a mushroom block pops a mushroom, and it grows the player" ;;
+  *) fail "no mushroom growth: $grow" ;;
+esac
+
+big=$("$BIN" --game runner --players 1 --seed 42 --frames 260 \
+      --script "1-95:right,68-76:a,200-212:a" --debug 240 2>&1 | tail -1)
+case "$big" in
+  *"big=1"*"brick=32"*) echo "  a grown player breaks a brick" ;;
+  *) fail "a grown player did not break a brick: $big" ;;
+esac
+
+small=$("$BIN" --game runner --players 1 --seed 42 --frames 135 \
+        --script "1-95:right,90-100:a" --debug 130 2>&1 | tail -1)
+case "$small" in
+  *"big=0"*"brick=33"*) echo "  a small player only bumps a brick" ;;
+  *) fail "a small player changed the bricks: $small" ;;
+esac
+
+shrink=$("$BIN" --game runner --players 1 --seed 42 --frames 460 \
+         --script "1-95:right,68-76:a,200-212:a,305-460:right,350-366:a" \
+         --debug 440 2>&1 | tail -1)
+case "$shrink" in
+  *"lives=3"*"big=0"*) echo "  a hit while grown shrinks instead of killing" ;;
+  *) fail "a grown player did not shrink on being hit: $shrink" ;;
+esac
+
 echo "== BRICK RUNNER can reach the flag =="
 ok=0
 for s in 42 7 1; do

@@ -320,6 +320,9 @@ static void drop_update(const R4KPad *pads, int npads, float dt)
         return;
     }
 
+    /* the music lifts once either well is getting busy */
+    r4k_music_intensity(g_p[0].level >= 3 || (g_two && g_p[1].level >= 3));
+
     /* Player 2 reads pads[1] unconditionally. It used to fall back to pads[0]
      * when no second controller was attached, so one keyboard drove both
      * wells. Which players are playing is r4k_players(), not npads. */

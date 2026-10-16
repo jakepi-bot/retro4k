@@ -21,10 +21,13 @@ rather than copies of them.
 |---|---|---|---|
 | **DROP ZONE** | `drop` | 1 or 2 | Falling blocks, 10x20 well, seven pieces, four rotations, line clears, speed ramp. Two wells side by side. |
 | **CAPSULE CLASH** | `capsule` | 1 or 2 | Two-tone capsules drop into a bottle. Four or more of one colour in a line clears, and viruses count toward the run. Chains score more. Two bottles head to head. |
-| **BRICK RUNNER** | `runner` | 1 or 2 | Side-scrolling platformer: acceleration, friction, variable-height jumps, coyote time, stompable enemies, coins, question blocks, pits, a flagpole. Two players take turns. |
+| **BRICK RUNNER** | `runner` | 1 or 2 | Side-scrolling platformer: acceleration, friction, variable-height jumps, coyote time, stompable enemies, coins, question blocks, pits, a flagpole. Punch bricks from below to break them once you are grown, grab a mushroom to grow, and take a hit while grown and you shrink rather than die. Two players take turns. |
 
-Each game has an original chiptune theme, and matches in CAPSULE CLASH flash,
-shrink and fade out rather than vanishing.
+Each game has an original chiptune theme around ten seconds long, in **two
+sections**: it opens calm and moves to a busier arrangement as the game heats
+up — a taller stack, a higher level, an enemy closing in — then settles back
+when you are safe. Matches in CAPSULE CLASH flash, shrink and fade out rather
+than vanishing.
 
 ## Controls
 
@@ -89,6 +92,10 @@ checks real behaviour, not just that the code compiles:
 - **no launch-screen label overflows** — checked as arithmetic (`--selfcheck`)
   and by measuring the rendered frame for text in the gutters between tiles;
 - every game behaves differently in **1P and 2P**;
+- **BRICK RUNNER**'s power-ups work: a mushroom block really pops a mushroom
+  that really grows you, a grown player really breaks a brick, a small one
+  really does not, and a hit while grown really does shrink you instead of
+  taking a life;
 - **BRICK RUNNER** can be played to the flag — a demo AI runs the whole level;
 - **DROP ZONE** actually clears lines (and levels up);
 - **CAPSULE CLASH** actually clears viruses;

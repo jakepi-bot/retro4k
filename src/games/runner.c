@@ -15,7 +15,8 @@
 #define VIEW_H (R4K_CANVAS_H / TILE)   /* 15 */
 
 enum {
-    T_EMPTY = 0, T_GROUND, T_BRICK, T_QUESTION, T_USED, T_PIPE, T_COIN, T_FLAG
+    T_EMPTY = 0, T_GROUND, T_BRICK, T_QUESTION, T_USED, T_PIPE, T_COIN, T_FLAG,
+    T_QMUSH   /* a question block holding a mushroom instead of a coin */
 };
 
 static uint8_t g_tile[LH][LW];
@@ -25,6 +26,7 @@ typedef struct {
     bool  on_ground, facing_left;
     float coyote, jump_buffer;
     float anim;
+    bool  big;       /* grown: taller, and a hit shrinks rather than kills */
 } Player;
 
 typedef struct {
@@ -33,13 +35,31 @@ typedef struct {
     float squash;   /* stomp animation */
 } Enemy;
 
+typedef struct {
+    float x, y, vx, vy;
+    bool  alive, emerging;
+    float emerge;
+} Powerup;
+
 #define MAX_ENEMY 16
+#define MAX_PART  24
+#define MAX_BUMP  6
+
+typedef struct { float x, y, vx, vy, life; uint32_t col; } Particle;
+typedef struct { int tx, ty; float t; } Bump;
+
 static Player g_pl;
+static float  g_pl_h = 16.0f;   /* player height; grows to 24 with a mushroom */
 static Enemy  g_en[MAX_ENEMY];
+static Powerup g_pw;
+static Particle g_part[MAX_PART];
+static Bump     g_bump[MAX_BUMP];
+static int      g_nbump;
 static int    g_nen;
 static float  g_cam;
 static int    g_score[2], g_coins, g_lives[2];
 static float  g_time_left;
+static float  g_invuln;    /* grace period after shrinking */
 static bool   g_won, g_dead;
 static float  g_dead_timer;
 static bool   g_two;      /* two players, taking turns   */
@@ -47,6 +67,10 @@ static int    g_turn;     /* whose turn it is            */
 
 #define P_SCORE (g_score[g_turn])
 #define P_LIVES (g_lives[g_turn])
+#define PL_W       12.0f
+#define PL_H_SMALL 16.0f
+#define PL_H_BIG   24.0f
+#define PL_H (g_pl_h)
 
 /* ------------------------------------------------------------- the level */
 
@@ -79,12 +103,17 @@ static void build_level(void)
     for (int x = 76; x <= 78; x++) { set_t(x, 13, T_EMPTY); set_t(x, 14, T_EMPTY); }
     for (int x = 104; x <= 105; x++) { set_t(x, 13, T_EMPTY); set_t(x, 14, T_EMPTY); }
 
-    /* question blocks */
+    /* question blocks; a few of them hold a mushroom rather than a coin */
     const int qx[] = { 14, 20, 34, 52, 68, 90, 112, 126 };
     const int qy[] = {  9,  9,  9,  9,  5,  9,   9,   9 };
-    for (size_t i = 0; i < sizeof qx / sizeof qx[0]; i++) set_t(qx[i], qy[i], T_QUESTION);
+    const int qm[] = {  1,  0,  1,  0,  0,  0,   1,   0 };
+    for (size_t i = 0; i < sizeof qx / sizeof qx[0]; i++)
+        set_t(qx[i], qy[i], qm[i] ? T_QMUSH : T_QUESTION);
 
     /* brick clusters */
+    /* a low cluster just after the first mushroom block, so there is something
+     * to break the moment you grow */
+    for (int x = 17; x <= 19; x++) set_t(x, 9, T_BRICK);
     for (int x = 18; x <= 22; x++) if (x != 20) set_t(x, 5, T_BRICK);
     for (int x = 30; x <= 36; x++) set_t(x, 9, T_BRICK);
     for (int x = 88; x <= 94; x++) set_t(x, 9, T_BRICK);
@@ -107,8 +136,8 @@ static void build_level(void)
     /* the flagpole */
     for (int y = 6; y <= 12; y++) set_t(137, y, T_FLAG);
 
-    /* enemies */
-    add_enemy(22, 12); add_enemy(40, 12); add_enemy(50, 12); add_enemy(64, 12);
+    /* enemies — the first one waits until after the mushroom block */
+    add_enemy(34, 12); add_enemy(40, 12); add_enemy(50, 12); add_enemy(64, 12);
     add_enemy(84, 12); add_enemy(100, 12); add_enemy(118, 12); add_enemy(130, 12);
 }
 
@@ -117,7 +146,7 @@ static void build_level(void)
 static bool solid_tile(int t)
 {
     return t == T_GROUND || t == T_BRICK || t == T_QUESTION ||
-           t == T_USED   || t == T_PIPE;
+           t == T_USED   || t == T_PIPE   || t == T_QMUSH;
 }
 
 static bool solid_at(int tx, int ty)
@@ -139,8 +168,10 @@ static bool hits(float x, float y, float w, float h)
     return false;
 }
 
-#define PL_W 12.0f
-#define PL_H 16.0f
+#define PL_W       12.0f
+#define PL_H_SMALL 16.0f
+#define PL_H_BIG   24.0f
+#define PL_H (g_pl_h)
 
 /* ------------------------------------------------------------- lifecycle */
 
@@ -153,6 +184,12 @@ static void reset_player(bool full)
     g_pl.facing_left = false;
     g_pl.coyote = g_pl.jump_buffer = 0.0f;
     g_pl.anim = 0.0f;
+    g_pl.big = false;
+    g_pl_h = PL_H_SMALL;
+    g_invuln = 0.0f;
+    g_pw.alive = false;
+    g_nbump = 0;
+    for (int i = 0; i < MAX_PART; i++) g_part[i].life = 0.0f;
     g_cam = 0.0f;
     if (full) {
         g_lives[0] = g_lives[1] = 3;
@@ -202,6 +239,143 @@ static void touch_tile_effects(void)
                 g_won = true;
                 r4k_sfx(1046, 120, 50);
             }
+        }
+    }
+}
+
+/* --------------------------------------------------- blocks and power-ups */
+
+static void add_bump(int tx, int ty)
+{
+    for (int i = 0; i < g_nbump; i++)
+        if (g_bump[i].tx == tx && g_bump[i].ty == ty) { g_bump[i].t = 0.18f; return; }
+    if (g_nbump >= MAX_BUMP) return;
+    g_bump[g_nbump].tx = tx;
+    g_bump[g_nbump].ty = ty;
+    g_bump[g_nbump].t  = 0.18f;
+    g_nbump++;
+}
+
+/* how far up a just-hit block is drawn */
+static float bump_offset(int tx, int ty)
+{
+    for (int i = 0; i < g_nbump; i++)
+        if (g_bump[i].tx == tx && g_bump[i].ty == ty) {
+            float p = 1.0f - g_bump[i].t / 0.18f;
+            return -3.0f * sinf(p * 3.14159265f);
+        }
+    return 0.0f;
+}
+
+static void spawn_mushroom(int tx, int ty)
+{
+    g_pw.x = (float)(tx * TILE) + 2.0f;
+    g_pw.y = (float)(ty * TILE);
+    g_pw.vx = 0.0f;
+    g_pw.vy = 0.0f;
+    g_pw.alive = true;
+    g_pw.emerging = true;
+    g_pw.emerge = 0.0f;
+}
+
+static void spawn_brick_particles(int tx, int ty)
+{
+    for (int i = 0; i < 4; i++) {
+        for (int k = 0; k < MAX_PART; k++) {
+            if (g_part[k].life > 0.0f) continue;
+            g_part[k].x  = (float)(tx * TILE) + 2.0f + (float)(i % 2) * 7.0f;
+            g_part[k].y  = (float)(ty * TILE) + 2.0f + (float)(i / 2) * 7.0f;
+            g_part[k].vx = ((i % 2) ? 1.0f : -1.0f) * (36.0f + (float)i * 10.0f);
+            g_part[k].vy = -180.0f - (float)(i / 2) * 50.0f;
+            g_part[k].life = 0.85f;
+            g_part[k].col  = R4K_RGB(0xC0,0x5A,0x30);
+            break;
+        }
+    }
+}
+
+static void grow_player(void)
+{
+    if (g_pl.big) return;
+    g_pl.y -= (PL_H_BIG - PL_H_SMALL);   /* keep the feet where they were */
+    g_pl_h = PL_H_BIG;
+    g_pl.big = true;
+    g_invuln = 0.5f;
+}
+
+static void shrink_player(void)
+{
+    g_pl_h = PL_H_SMALL;
+    g_pl.big = false;
+    g_pl.y += (PL_H_BIG - PL_H_SMALL);
+    g_invuln = 1.6f;
+    r4k_sfx(260, 150, 45);
+}
+
+static void update_powerup(float dt)
+{
+    if (!g_pw.alive) return;
+
+    if (g_pw.emerging) {                 /* rises up out of the block */
+        g_pw.emerge += dt;
+        g_pw.y -= 24.0f * dt;
+        if (g_pw.emerge >= 0.55f) { g_pw.emerging = false; g_pw.vx = 46.0f; }
+        return;
+    }
+
+    g_pw.vy += 900.0f * dt;
+    if (g_pw.vy > 320.0f) g_pw.vy = 320.0f;
+
+    float step = g_pw.vy * dt;
+    float sgn = step < 0.0f ? -1.0f : 1.0f;
+    int n = (int)fabsf(step);
+    for (int i = 0; i < n; i++) {
+        if (hits(g_pw.x, g_pw.y + sgn, 12.0f, 12.0f)) { g_pw.vy = 0.0f; break; }
+        g_pw.y += sgn;
+    }
+
+    float dx = g_pw.vx * dt;
+    if (hits(g_pw.x + dx, g_pw.y, 12.0f, 12.0f)) g_pw.vx = -g_pw.vx;
+    else                                          g_pw.x += dx;
+
+    /* A mushroom walks straight off a ledge rather than turning back the way
+     * an enemy does — it has to be able to reach you. */
+
+    bool picked = (g_pl.x < g_pw.x + 12.0f && g_pl.x + PL_W > g_pw.x &&
+                   g_pl.y < g_pw.y + 12.0f && g_pl.y + PL_H > g_pw.y);
+    if (picked) {
+        g_pw.alive = false;
+        P_SCORE += 1000;
+        if (g_pl.big) {
+            r4k_sfx(1180, 130, 45);
+        } else {
+            grow_player();
+            r4k_sfx(880, 130, 45);
+        }
+    }
+    if (g_pw.y > (float)(LH * TILE) + 40.0f) g_pw.alive = false;
+}
+
+static void update_particles(float dt)
+{
+    for (int i = 0; i < MAX_PART; i++) {
+        Particle *q = &g_part[i];
+        if (q->life <= 0.0f) continue;
+        q->life -= dt;
+        q->vy += 1100.0f * dt;
+        q->x += q->vx * dt;
+        q->y += q->vy * dt;
+    }
+}
+
+static void update_bumps(float dt)
+{
+    for (int i = 0; i < g_nbump; i++) {
+        g_bump[i].t -= dt;
+        if (g_bump[i].t <= 0.0f) {
+            g_bump[i] = g_bump[g_nbump - 1];
+            g_nbump--;
+            i--;
         }
     }
 }
@@ -268,14 +442,48 @@ static void update_player(float dt, const R4KPad *p)
         if (hits(g_pl.x, g_pl.y + sgn, PL_W, PL_H)) {
             if (sgn > 0.0f) { g_pl.on_ground = true; g_pl.coyote = 0.10f; }
             else {
-                /* bonked a block from below: question blocks pop a coin */
+                /* Bonked a block from below. The player's box can straddle a
+                 * tile boundary, so pick the solid tile nearest its middle
+                 * rather than trusting the centre column — otherwise a block
+                 * is hit and nothing happens. A question block pops whatever
+                 * it holds; a brick breaks if the player is big, and a small
+                 * player only makes it jump. */
                 int ty = (int)((g_pl.y - 1.0f) / TILE);
-                int tx = (int)((g_pl.x + PL_W / 2) / TILE);
-                if (tx >= 0 && tx < LW && ty >= 0 && ty < LH && g_tile[ty][tx] == T_QUESTION) {
-                    g_tile[ty][tx] = T_USED;
-                    g_coins++;
-                    P_SCORE += 200;
-                    r4k_sfx(1046, 70, 45);
+                if (ty >= 0 && ty < LH) {
+                    int x0 = (int)(g_pl.x / TILE);
+                    int x1 = (int)((g_pl.x + PL_W - 0.01f) / TILE);
+                    int cx = (int)((g_pl.x + PL_W / 2.0f) / TILE);
+                    int tx = -1, bestd = 999;
+                    for (int q = x0; q <= x1; q++) {
+                        if (q < 0 || q >= LW || g_tile[ty][q] == 0) continue;
+                        int d = (q > cx) ? (q - cx) : (cx - q);
+                        if (d < bestd) { bestd = d; tx = q; }
+                    }
+                    if (tx >= 0) {
+                        int t = g_tile[ty][tx];
+                        if (t == T_QUESTION) {
+                            g_tile[ty][tx] = T_USED;
+                            g_coins++;
+                            P_SCORE += 200;
+                            add_bump(tx, ty);
+                            r4k_sfx(1046, 70, 45);
+                        } else if (t == T_QMUSH) {
+                            g_tile[ty][tx] = T_USED;
+                            add_bump(tx, ty);
+                            spawn_mushroom(tx, ty);
+                            r4k_sfx(760, 110, 45);
+                        } else if (t == T_BRICK) {
+                            add_bump(tx, ty);
+                            if (g_pl.big) {
+                                g_tile[ty][tx] = T_EMPTY;
+                                P_SCORE += 50;
+                                spawn_brick_particles(tx, ty);
+                                r4k_sfx(300, 90, 45);
+                            } else {
+                                r4k_sfx(200, 50, 35);
+                            }
+                        }
+                    }
                 }
             }
             g_pl.vy = 0.0f;
@@ -333,6 +541,10 @@ static void update_enemies(float dt)
                 g_pl.vy = -330.0f;
                 P_SCORE += 100;
                 r4k_sfx(300, 80, 45);
+            } else if (g_invuln > 0.0f) {
+                /* still flashing from the last hit */
+            } else if (g_pl.big) {
+                shrink_player();     /* grown players shrink instead of dying */
             } else {
                 kill_player();
             }
@@ -408,6 +620,17 @@ static void runner_update(const R4KPad *pads, int npads, float dt)
 
     update_player(dt, p);
     update_enemies(dt);
+    update_powerup(dt);
+    update_particles(dt);
+    update_bumps(dt);
+    if (g_invuln > 0.0f) g_invuln -= dt;
+
+    /* the music lifts when something is close, or when time is short */
+    bool tense = g_time_left < 60.0f;
+    for (int i = 0; i < g_nen; i++)
+        if (g_en[i].alive && g_en[i].x > g_pl.x && (g_en[i].x - g_pl.x) < 90.0f)
+            tense = true;
+    r4k_music_intensity(tense);
 
     /* camera follows, clamped to the level */
     float target = g_pl.x + PL_W / 2.0f - R4K_CANVAS_W / 2.0f;
@@ -438,7 +661,8 @@ static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
         r4k_vline(c, sx + 3, sy + 8, 7, R4K_RGB(0x7A,0x32,0x18));
         r4k_vline(c, sx + 11, sy + 8, 7, R4K_RGB(0x7A,0x32,0x18));
         break;
-    case T_QUESTION: {
+    case T_QUESTION:
+    case T_QMUSH: {
         r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0xEC,0xC4,0x48));
         r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x8A,0x6E,0x20));
         r4k_text(c, sx + 5, sy + 4, "?", R4K_RGB(0x5A,0x40,0x10), 1);
@@ -467,29 +691,32 @@ static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
 
 static void draw_player(R4KCanvas *c, int sx, int sy)
 {
-    uint32_t skin = R4K_RGB(0xF2,0xC8,0xA0);
+    uint32_t skin  = R4K_RGB(0xF2,0xC8,0xA0);
     uint32_t shirt = R4K_RGB(0xE2,0x3E,0x32);
     uint32_t pants = R4K_RGB(0x3A,0x4A,0x8C);
     uint32_t hair  = R4K_RGB(0x4A,0x2C,0x18);
+    bool big = g_pl.big;
+    int torso = big ? 7 : 5;              /* a grown player has a longer body */
 
     r4k_rect(c, sx + 2, sy,     8, 4, hair);
     r4k_rect(c, sx + 2, sy + 3, 8, 5, skin);
     r4k_px(c, sx + 4, sy + 5, R4K_RGB(0x10,0x14,0x1C));
     r4k_px(c, sx + 7, sy + 5, R4K_RGB(0x10,0x14,0x1C));
-    r4k_rect(c, sx + 1, sy + 8, 10, 5, shirt);
-    r4k_rect(c, sx + 2, sy + 8, 2, 5, skin);   /* arms */
-    r4k_rect(c, sx + 8, sy + 8, 2, 5, skin);
+    r4k_rect(c, sx + 1, sy + 8, 10, torso, shirt);
+    r4k_rect(c, sx + 2, sy + 8, 2, torso, skin);   /* arms */
+    r4k_rect(c, sx + 8, sy + 8, 2, torso, skin);
 
+    int ly = sy + 8 + torso;
     int ph = (int)(g_pl.anim) & 1;
     if (!g_pl.on_ground) {
-        r4k_rect(c, sx + 1, sy + 13, 5, 3, pants);
-        r4k_rect(c, sx + 7, sy + 13, 4, 3, pants);
+        r4k_rect(c, sx + 1, ly, 5, 3, pants);
+        r4k_rect(c, sx + 7, ly, 4, 3, pants);
     } else if (ph) {
-        r4k_rect(c, sx + 1, sy + 13, 4, 3, pants);
-        r4k_rect(c, sx + 8, sy + 13, 4, 3, pants);
+        r4k_rect(c, sx + 1, ly, 4, 3, pants);
+        r4k_rect(c, sx + 8, ly, 4, 3, pants);
     } else {
-        r4k_rect(c, sx + 3, sy + 13, 3, 3, pants);
-        r4k_rect(c, sx + 7, sy + 13, 3, 3, pants);
+        r4k_rect(c, sx + 3, ly, 3, 3, pants);
+        r4k_rect(c, sx + 7, ly, 3, 3, pants);
     }
 }
 
@@ -508,6 +735,17 @@ static void draw_enemy(R4KCanvas *c, const Enemy *e)
     r4k_px(c, sx + 10, sy + 6, R4K_RGB(0x10,0x14,0x1C));
     r4k_rect(c, sx + 1, sy + 12, 4, 2, R4K_RGB(0x5A,0x32,0x14));
     r4k_rect(c, sx + 9, sy + 12, 4, 2, R4K_RGB(0x5A,0x32,0x14));
+}
+
+static void draw_powerup(R4KCanvas *c)
+{
+    if (!g_pw.alive) return;
+    int sx = (int)(g_pw.x - g_cam), sy = (int)g_pw.y;
+    r4k_rect(c, sx + 1, sy + 1, 10, 10, R4K_RGB(0xE2,0x3E,0x32));
+    r4k_rect(c, sx + 1, sy + 1, 10, 4, R4K_RGB(0xF2,0xF6,0xFF));
+    r4k_px(c, sx + 4, sy + 2, R4K_RGB(0xE2,0x3E,0x32));
+    r4k_px(c, sx + 7, sy + 2, R4K_RGB(0xE2,0x3E,0x32));
+    r4k_rect(c, sx + 3, sy + 11, 6, 2, R4K_RGB(0xF2,0xC8,0xA0));
 }
 
 static void runner_draw(R4KCanvas *c)
@@ -540,7 +778,7 @@ static void runner_draw(R4KCanvas *c)
                 }
                 continue;
             }
-            draw_tile(c, t, sx, ty * TILE);
+            draw_tile(c, t, sx, ty * TILE + (int)bump_offset(tx, ty));
         }
     }
 
@@ -550,7 +788,17 @@ static void runner_draw(R4KCanvas *c)
         draw_enemy(c, e);
     }
 
-    if (!g_dead) draw_player(c, (int)(g_pl.x - g_cam), (int)g_pl.y);
+    draw_powerup(c);
+
+    for (int i = 0; i < MAX_PART; i++) {
+        Particle *q = &g_part[i];
+        if (q->life <= 0.0f) continue;
+        r4k_rect(c, (int)(q->x - g_cam), (int)q->y, 4, 4, q->col);
+    }
+
+    /* the player flashes briefly after shrinking rather than dying */
+    bool flash = (g_invuln > 0.0f) && ((((int)(g_invuln * 14.0f)) & 1) != 0);
+    if (!g_dead && !flash) draw_player(c, (int)(g_pl.x - g_cam), (int)g_pl.y);
 
     /* HUD bar */
     r4k_rect(c, 0, 0, R4K_CANVAS_W, 12, R4K_RGBA(0x0A,0x0C,0x13,0xC0));
@@ -563,6 +811,7 @@ static void runner_draw(R4KCanvas *c)
     r4k_text(c, 190, 3, buf, R4K_RGB(0x5C,0xC9,0x6E), 1);
     snprintf(buf, sizeof buf, "TIME %d", (int)g_time_left);
     r4k_text(c, 264, 3, buf, R4K_RGB(0x4A,0x9E,0xE2), 1);
+    if (g_pl.big) r4k_text(c, 240, 3, "BIG", R4K_RGB(0xEC,0xC4,0x48), 1);
 
     if (g_two) {
         /* two players take turns, so show whose turn it is and how each is doing */
@@ -593,11 +842,23 @@ static void runner_draw(R4KCanvas *c)
 
 static void runner_shutdown(void) { }
 
+static int count_tiles(int t)
+{
+    int n = 0;
+    for (int y = 0; y < LH; y++)
+        for (int x = 0; x < LW; x++)
+            if (g_tile[y][x] == t) n++;
+    return n;
+}
+
 static void runner_debug(char *out, size_t n)
 {
-    snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d p=%d",
+    snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d p=%d big=%d shroom=%d sw=%.1f,%.1f brick=%d q=%d used=%d",
              g_pl.x, g_pl.y, g_cam, P_SCORE, g_coins, P_LIVES,
-             (int)g_won, (int)g_dead, g_turn + 1);
+             (int)g_won, (int)g_dead, g_turn + 1, (int)g_pl.big, (int)g_pw.alive,
+             g_pw.x, g_pw.y,
+             count_tiles(T_BRICK), count_tiles(T_QUESTION) + count_tiles(T_QMUSH),
+             count_tiles(T_USED));
 }
 
 const R4KGame GAME_RUNNER = {

@@ -92,6 +92,16 @@ static void count_viruses(Game *G)
             if (G->bottle[y][x] >= 4) G->viruses++;
 }
 
+/* Topmost occupied row, or MH when the bottle is empty. Used to decide when
+ * the music should get busier. */
+static int stack_top(const Game *G)
+{
+    for (int y = 0; y < MH; y++)
+        for (int x = 0; x < MW; x++)
+            if (G->bottle[y][x]) return y;
+    return MH;
+}
+
 static void place_viruses(Game *G, int n)
 {
     int placed = 0, guard = 0;
@@ -363,6 +373,15 @@ static void capsule_update(const R4KPad *pads, int npads, float dt)
 {
     (void)npads;
     bool demo = r4k_demo();
+
+    /* the music picks up as the bottles fill or the level climbs */
+    int top = stack_top(&g[0]);
+    if (g_two) {
+        int t2 = stack_top(&g[1]);
+        if (t2 < top) top = t2;
+    }
+    r4k_music_intensity(top < 7 || g[0].level >= 3);
+
     update_one(&g[0], &pads[0], dt, demo);
     if (g_two) update_one(&g[1], &pads[1], dt, demo);
 }

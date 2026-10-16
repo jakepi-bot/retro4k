@@ -25,11 +25,13 @@ typedef struct {
 } Voice;
 
 typedef struct {
-    const R4KStep *steps;
-    int   len;
+    const R4KStep *sec[2];   /* 0 = calm, 1 = busy */
+    int   len[2];
+    int   section;           /* which one is playing now  */
+    int   want;              /* which one should be       */
     int   idx;
-    int   remain;        /* samples left in the current step */
-    int   total;         /* length of the current step       */
+    int   remain;            /* samples left in the current step */
+    int   total;             /* length of the current step       */
     float phase;
     float inc;
     float duty;
@@ -41,7 +43,7 @@ static Voice   g_voice[MAX_VOICE];
 static MusCh   g_mus[MUS_CH];
 static int     g_step_samples = 6000;
 static bool    g_music_on  = true;
-static int     g_music_vol = 60;
+static int     g_music_vol = 45;
 static int     g_sfx_vol   = 85;
 static bool    g_have_tune;
 static SDL_mutex *g_lock;
@@ -52,8 +54,16 @@ static float midi_hz(int n) { return 440.0f * powf(2.0f, (n - 69) / 12.0f); }
 
 static void mus_advance(MusCh *m)
 {
-    if (!m->steps || m->len <= 0) { m->sounding = false; m->remain = 1; return; }
-    const R4KStep *s = &m->steps[m->idx];
+    /* change section only on a step boundary, never mid-note */
+    if (m->section != m->want && m->len[m->want] > 0) {
+        m->section = m->want;
+        m->idx = 0;
+    }
+    const R4KStep *steps = m->sec[m->section];
+    int n = m->len[m->section];
+    if (!steps || n <= 0) { m->sounding = false; m->remain = 1; return; }
+
+    const R4KStep *s = &steps[m->idx];
     int len = s->len > 0 ? s->len : 1;
     m->total = m->remain = len * g_step_samples;
     if (s->note > 0) {
@@ -63,7 +73,7 @@ static void mus_advance(MusCh *m)
         m->sounding = false;      /* a rest still consumes its time */
     }
     m->idx++;
-    if (m->idx >= m->len) m->idx = 0;
+    if (m->idx >= n) m->idx = 0;
 }
 
 static void audio_cb(void *ud, Uint8 *stream, int len)
@@ -175,23 +185,41 @@ void r4k_jingle(const int *freqs, const int *durs, int n)
 
 void r4k_music_play(const R4KTune *t)
 {
-    if (!g_lock) { return; }
+    if (!g_lock) return;
     SDL_LockMutex(g_lock);
     memset(g_mus, 0, sizeof g_mus);
     if (t && t->lead_len > 0) {
-        g_step_samples = (SR * (t->step_ms > 0 ? t->step_ms : 130)) / 1000;
-        g_mus[0].steps = t->lead;
-        g_mus[0].len   = t->lead_len;
-        g_mus[0].duty  = (t->lead_duty ? t->lead_duty : 25) / 100.0f;
-        g_mus[0].vol   = 0.34f;
-        g_mus[1].steps = t->bass;
-        g_mus[1].len   = t->bass_len;
-        g_mus[1].duty  = 0.5f;
-        g_mus[1].vol   = 0.42f;
+        g_step_samples = (SR * (t->step_ms > 0 ? t->step_ms : 200)) / 1000;
+
+        g_mus[0].sec[0] = t->lead;       g_mus[0].len[0] = t->lead_len;
+        g_mus[0].sec[1] = t->lead2;      g_mus[0].len[1] = t->lead2_len;
+        g_mus[0].duty   = (t->lead_duty ? t->lead_duty : 50) / 100.0f;
+        g_mus[0].vol    = 0.26f;
+
+        g_mus[1].sec[0] = t->bass;       g_mus[1].len[0] = t->bass_len;
+        g_mus[1].sec[1] = t->bass2;      g_mus[1].len[1] = t->bass2_len;
+        g_mus[1].duty   = 0.5f;
+        g_mus[1].vol    = 0.34f;
+
+        for (int i = 0; i < MUS_CH; i++) {
+            g_mus[i].section = 0;
+            g_mus[i].want = 0;
+            g_mus[i].idx = 0;
+            g_mus[i].remain = 0;
+        }
         g_have_tune = true;
     } else {
         g_have_tune = false;
     }
+    SDL_UnlockMutex(g_lock);
+}
+
+void r4k_music_intensity(int busy)
+{
+    if (!g_lock) return;
+    SDL_LockMutex(g_lock);
+    for (int i = 0; i < MUS_CH; i++)
+        g_mus[i].want = (busy && g_mus[i].len[1] > 0) ? 1 : 0;
     SDL_UnlockMutex(g_lock);
 }
 
