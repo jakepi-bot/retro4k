@@ -45,7 +45,7 @@ Launcher and global keys: `Esc` back to the launcher (or quit from it),
 |---|---|---|
 | Linux x86_64 | native, `libsdl2-dev` | `build/retro4k` |
 | Windows x86_64 | cross-compiled with mingw-w64 | `build-win/retro4k.exe` + `SDL2.dll` |
-| macOS (Apple Silicon & Intel) | native on a Mac, `brew install sdl2` | `Retro 4K.app` |
+| macOS (Apple Silicon & Intel) | native on a Mac; SDL2 is built from source and linked statically | `Retro 4K.app` |
 
 All three build from the same sources with no `#ifdef` in the game code. CI
 builds and verifies every platform on each push.
@@ -81,6 +81,11 @@ checks real behaviour, not just that the code compiles:
   Linux, Windows and macOS, which is what proves the three platforms agree
   pixel for pixel.
 
+On macOS the build additionally runs `tools/verify-macho.py`, which parses the
+Mach-O load commands and **fails if any dependency is not a system library or
+inside the bundle**. A valid signature and a correct architecture tell you
+nothing about whether the binary can find its libraries on someone else's Mac.
+
 Test hooks in the engine: `--game <id>`, `--frames N`, `--shot out.ppm`,
 `--shot-dir d --shot-every N`, `--seed N`, `--script "30-90:right,120:a"`,
 `--demo` (attract mode: the game plays itself), `--debug N` (one line of game
@@ -99,6 +104,9 @@ src/launcher.c     the front screen, with procedurally drawn previews
 src/games/drop.c   DROP ZONE
 src/games/capsule.c CAPSULE CLASH
 src/games/runner.c BRICK RUNNER
+tools/inspect.py       reads the PPM frames: ascii, diff, stats, colors
+tools/verify-macho.py  audits a Mach-O's load commands for portability
+scripts/make-icon-icns.py  draws assets/Retro4K.icns from code
 ```
 
 Adding a game means writing one file that fills in an `R4KGame` struct and
@@ -109,8 +117,14 @@ and the test harness for free.
 
 - The demo AI (`--demo`) is a simple greedy bot. It is good enough to prove the
   games work and to serve as an attract mode, but a human plays much better.
-- No external assets at all: the font is a bitmap table, the sprites are drawn
-  from primitives, and the audio is synthesised at runtime.
+- No external *game* assets: the font is a bitmap table, the sprites are drawn
+  from primitives, and the audio is synthesised at runtime. The app icon is also
+  generated from code (`scripts/make-icon-icns.py`); the resulting `.icns` is
+  committed so a Mac build needs no Python.
+- The macOS build links **SDL2 statically**. Linking Homebrew's dylib produced
+  an `.app` that died in dyld on any Mac without that exact Homebrew path, which
+  is why `tools/verify-macho.py` now audits the load commands and fails the
+  build on any non-system dependency.
 
 ## Licence
 

@@ -49,9 +49,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: deps
-        run: brew install sdl2 cmake pkg-config || true
-      - name: build the .app and verify
+        # deliberately NOT `brew install sdl2`: linking Homebrew's dylib is
+        # exactly what made the app crash on a Mac that did not have it.
+        run: brew install cmake pkg-config || true
+      - name: build the .app (static SDL2), icon, sign, audit, verify
         run: ./scripts/build-macos.sh
+      - name: confirm the icon is really in the bundle
+        run: |
+          set -e
+          test -f "Retro 4K.app/Contents/Resources/Retro4K.icns"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIconFile" "Retro 4K.app/Contents/Info.plist"
+          ls -l "Retro 4K.app/Contents/Resources/"
       - name: zip the app
         run: |
           mkdir -p dist

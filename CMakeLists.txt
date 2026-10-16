@@ -8,6 +8,11 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 
+# Link SDL2 statically. A dynamic link to a package-manager SDL2 produces a
+# binary that only runs on the machine that built it: the .app ends up with an
+# absolute /opt/homebrew/... dependency and dies in dyld on the user's Mac.
+option(R4K_SDL2_STATIC "Link SDL2 statically (self-contained binary)" OFF)
+
 set(R4K_SOURCES
   src/main.c
   src/engine.c
@@ -38,6 +43,39 @@ else()
   target_include_directories(retro4k PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
     ${SDL2_INCLUDE_DIRS})
-  target_link_directories(retro4k PRIVATE ${SDL2_LIBRARY_DIRS})
-  target_link_libraries(retro4k PRIVATE ${SDL2_LIBRARIES} m)
+
+  if(R4K_SDL2_STATIC)
+    # `-lSDL2` is not enough: when both libSDL2.a and a shared libSDL2 are
+    # present the linker silently picks the shared one. Name the archive
+    # explicitly, and keep the rest of pkg-config's static flags (on macOS
+    # those include -framework Cocoa and friends, which must not be dropped).
+    execute_process(COMMAND ${PKG_CONFIG_EXECUTABLE} --variable=libdir sdl2
+      OUTPUT_VARIABLE _sdl2_libdir OUTPUT_STRIP_TRAILING_WHITESPACE)
+    find_library(SDL2_STATIC_ARCHIVE NAMES libSDL2.a SDL2
+      PATHS "${_sdl2_libdir}" NO_DEFAULT_PATH)
+    if(NOT SDL2_STATIC_ARCHIVE)
+      message(FATAL_ERROR "no static SDL2 archive in ${_sdl2_libdir}")
+    endif()
+
+    execute_process(COMMAND ${PKG_CONFIG_EXECUTABLE} --static --libs sdl2
+      OUTPUT_VARIABLE _sdl2_all
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE _sdl2_rc)
+    if(NOT _sdl2_rc EQUAL 0)
+      message(FATAL_ERROR "pkg-config --static --libs sdl2 failed")
+    endif()
+    separate_arguments(_sdl2_all_list UNIX_COMMAND "${_sdl2_all}")
+    set(_sdl2_extra "")
+    foreach(_f ${_sdl2_all_list})
+      if(NOT _f STREQUAL "-lSDL2")
+        list(APPEND _sdl2_extra "${_f}")
+      endif()
+    endforeach()
+
+    message(STATUS "static SDL2 archive: ${SDL2_STATIC_ARCHIVE}")
+    target_link_libraries(retro4k PRIVATE "${SDL2_STATIC_ARCHIVE}" ${_sdl2_extra})
+  else()
+    target_link_directories(retro4k PRIVATE ${SDL2_LIBRARY_DIRS})
+    target_link_libraries(retro4k PRIVATE ${SDL2_LIBRARIES} m)
+  endif()
 endif()
