@@ -759,7 +759,7 @@ static void update_boss(float dt)
 
 static void update_player(float dt, const R4KPad *p)
 {
-    const float ACCEL = 900.0f, MAXV = 148.0f, FRIC = 1500.0f;
+    const float ACCEL = 900.0f, MAXV = p->held[R4K_B] ? 220.0f : 148.0f, FRIC = 1500.0f;
     const float GRAV = 1500.0f, JUMP = -430.0f;
 
     float dir = 0.0f;

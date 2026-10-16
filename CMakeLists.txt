@@ -12,6 +12,7 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 # binary that only runs on the machine that built it: the .app ends up with an
 # absolute /opt/homebrew/... dependency and dies in dyld on the user's Mac.
 option(R4K_SDL2_STATIC "Link SDL2 statically (self-contained binary)" OFF)
+option(R4K_HANDHELD "Handheld friendly build (gamepad-only UI, larger playfield)" OFF)
 
 set(R4K_SOURCES
   src/main.c
@@ -79,4 +80,8 @@ else()
     target_link_directories(retro4k PRIVATE ${SDL2_LIBRARY_DIRS})
     target_link_libraries(retro4k PRIVATE ${SDL2_LIBRARIES} m)
   endif()
+endif()
+
+if(R4K_HANDHELD)
+  target_compile_definitions(retro4k PRIVATE R4K_HANDHELD=1)
 endif()

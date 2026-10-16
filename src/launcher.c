@@ -257,11 +257,13 @@ void r4k_launcher_draw(R4KLauncher *l, R4KCanvas *c,
     if (sel->hint)
         r4k_text_center(c, R4K_CANVAS_W / 2, 192, sel->hint, DIM, 1);
 
+#ifndef R4K_HANDHELD
     r4k_hline(c, 0, 206, R4K_CANVAS_W, R4K_RGB(0x1E,0x24,0x33));
     r4k_text_center(c, R4K_CANVAS_W / 2, 212,
-                    "DPAD CHOOSE    A START    SELECT OPTIONS", R4K_RGB(0x8A,0x94,0xA8), 1);
+                    "DPAD CHOOSE    A START    B QUIT    SELECT OPTIONS", R4K_RGB(0x8A,0x94,0xA8), 1);
     r4k_text_center(c, R4K_CANVAS_W / 2, 224,
                     "ESC BACK    F11 FULLSCREEN    F3 SCANLINES", R4K_RGB(0x4A,0x54,0x68), 1);
+#endif
 }
 
 /* -------------------------------------------------------------- selfcheck */

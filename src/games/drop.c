@@ -8,11 +8,24 @@
 #include <stdio.h>
 #include <time.h>
 
+#ifndef R4K_HANDHELD
+#define R4K_HANDHELD 0
+#endif
+
+#if R4K_HANDHELD
+#define DROP_CELL 10
+#else
+#define DROP_CELL 8
+#endif
+
+#ifndef DROP_CELL
+#define DROP_CELL 8
+#endif
+#define CELL DROP_CELL
+
 #define BW     10
 #define BH     20
-#define CELL   8
 #define BOARD_Y 40
-
 typedef struct {
     int   board[BH][BW];
     int   type, next, rot, px, py;
@@ -353,11 +366,13 @@ static void drop_draw(R4KCanvas *c)
         r4k_text(c, 14, 138, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
 
         draw_next(c, g_p[0].next, 238, 62, "NEXT");
+#ifndef R4K_HANDHELD
         r4k_text(c, 212, 130, "ARROWS", R4K_RGB(0x4A,0x9E,0xE2), 1);
         r4k_text(c, 212, 142, "X Z ROTATE", R4K_RGB(0x6C,0x77,0x8C), 1);
         r4k_text(c, 212, 154, "DOWN DROP", R4K_RGB(0x6C,0x77,0x8C), 1);
         r4k_text(c, 212, 174, "START", R4K_RGB(0xEC,0xC4,0x48), 1);
         r4k_text(c, 212, 186, "OPTIONS", R4K_RGB(0x6C,0x77,0x8C), 1);
+#endif
     } else {
         draw_board(c, &g_p[0], 16, "PLAYER 1");
         draw_board(c, &g_p[1], 224, "PLAYER 2");

@@ -11,9 +11,22 @@
 #include <stdio.h>
 #include <math.h>
 
-#define MW    8      /* bottle width  in cells */
-#define MH    16     /* bottle height in cells */
-#define CELL  8
+#ifndef R4K_HANDHELD
+#define R4K_HANDHELD 0
+#endif
+
+#if R4K_HANDHELD
+#define CAP_CELL 10
+#else
+#define CAP_CELL 8
+#endif
+
+#ifndef CAP_CELL
+#define CAP_CELL 8
+#endif
+#define CELL CAP_CELL
+#define MW    8
+#define MH    16
 #define BY    56     /* bottle top, canvas y   */
 
 #define EMPTY 0
@@ -526,13 +539,16 @@ static void capsule_draw(R4KCanvas *c)
         r4k_text_center(c, 160, 96, "P1", R4K_RGB(0x4A,0x9E,0xE2), 1);
         r4k_text_center(c, 160, 108, "VS", R4K_RGB(0x6C,0x77,0x8C), 1);
         r4k_text_center(c, 160, 120, "P2", R4K_RGB(0x5C,0xC9,0x6E), 1);
-    } else {
+    }
+#ifndef R4K_HANDHELD
+    if (!g_two) {
         r4k_text(c, 236, 62, "ARROWS", R4K_RGB(0x4A,0x9E,0xE2), 1);
         r4k_text(c, 236, 74, "X Z ROTATE", R4K_RGB(0x6C,0x77,0x8C), 1);
         r4k_text(c, 236, 86, "DOWN DROP", R4K_RGB(0x6C,0x77,0x8C), 1);
         r4k_text(c, 236, 106, "START", R4K_RGB(0xEC,0xC4,0x48), 1);
         r4k_text(c, 236, 118, "OPTIONS", R4K_RGB(0x6C,0x77,0x8C), 1);
     }
+#endif
 
     for (int i = 0; i < (g_two ? 2 : 1); i++) {
         Game *G = &g[i];
