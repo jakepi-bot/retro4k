@@ -148,6 +148,31 @@ static const R4KStep RUN_BASS2[] = {
     {C3,1},{G3,1},{C3,1},{G3,1}, {A2,1},{E3,1},{A2,1},{E3,1},
 };
 
+/* ===================== BRICK RUNNER boss: darker and driving ========== */
+
+static const R4KStep BOSS_LEAD[] = {
+    {A4,2},{C5,2},{E5,2},{C5,2}, {A4,2},{E4,2},{A4,3},{R,1},
+    {G4,2},{B4,2},{D5,2},{B4,2}, {G4,2},{D4,2},{G4,3},{R,1},
+    {F4,2},{A4,2},{C5,2},{A4,2}, {E4,2},{G4,2},{E4,3},{R,1},
+};
+static const R4KStep BOSS_BASS[] = {
+    {A2,2},{A2,2}, {A2,2},{E3,2}, {G2,2},{G2,2}, {G2,2},{D3,2},
+    {F3,2},{F3,2}, {F3,2},{C4,2}, {E3,2},{E3,2}, {E3,2},{B2,2},
+    {A2,2},{A2,2}, {A2,2},{E3,2}, {E3,2},{E3,2}, {E3,2},{B2,2},
+};
+static const R4KStep BOSS_LEAD2[] = {
+    {A4,1},{C5,1},{E5,1},{A5,1}, {E5,1},{C5,1},{A4,1},{C5,1},
+    {G4,1},{B4,1},{D5,1},{G5,1}, {D5,1},{B4,1},{G4,1},{B4,1},
+    {F4,1},{A4,1},{C5,1},{F5,1}, {C5,1},{A4,1},{F4,1},{A4,1},
+    {E4,1},{G4,1},{B4,1},{E5,1}, {B4,1},{G4,1},{E4,1},{R,2},
+};
+static const R4KStep BOSS_BASS2[] = {
+    {A2,1},{E3,1},{A2,1},{E3,1}, {A2,1},{E3,1},{A2,1},{E3,1},
+    {G2,1},{D3,1},{G2,1},{D3,1}, {G2,1},{D3,1},{G2,1},{D3,1},
+    {F3,1},{C4,1},{F3,1},{C4,1}, {F3,1},{C4,1},{F3,1},{C4,1},
+    {E3,1},{B2,1},{E3,1},{B2,1}, {E3,1},{B2,1},{E3,1},{R,2},
+};
+
 const R4KTune TUNE_MENU = {
     .lead = MENU_LEAD, .lead_len = (int)(sizeof MENU_LEAD / sizeof MENU_LEAD[0]),
     .bass = MENU_BASS, .bass_len = (int)(sizeof MENU_BASS / sizeof MENU_BASS[0]),
@@ -170,6 +195,14 @@ const R4KTune TUNE_CAPSULE = {
     .step_ms = 245, .lead_duty = 50,
     .lead2 = CAP_LEAD2, .lead2_len = (int)(sizeof CAP_LEAD2 / sizeof CAP_LEAD2[0]),
     .bass2 = CAP_BASS2, .bass2_len = (int)(sizeof CAP_BASS2 / sizeof CAP_BASS2[0]),
+};
+
+const R4KTune TUNE_BOSS = {
+    .lead = BOSS_LEAD, .lead_len = (int)(sizeof BOSS_LEAD / sizeof BOSS_LEAD[0]),
+    .bass = BOSS_BASS, .bass_len = (int)(sizeof BOSS_BASS / sizeof BOSS_BASS[0]),
+    .step_ms = 205, .lead_duty = 28,
+    .lead2 = BOSS_LEAD2, .lead2_len = (int)(sizeof BOSS_LEAD2 / sizeof BOSS_LEAD2[0]),
+    .bass2 = BOSS_BASS2, .bass2_len = (int)(sizeof BOSS_BASS2 / sizeof BOSS_BASS2[0]),
 };
 
 const R4KTune TUNE_RUNNER = {

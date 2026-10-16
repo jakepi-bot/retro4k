@@ -98,7 +98,7 @@ void r4k_set_sfx_volume(int pct);
 int  r4k_music_volume(void);
 int  r4k_sfx_volume(void);
 
-extern const R4KTune TUNE_MENU, TUNE_DROP, TUNE_CAPSULE, TUNE_RUNNER;
+extern const R4KTune TUNE_MENU, TUNE_DROP, TUNE_CAPSULE, TUNE_RUNNER, TUNE_BOSS;
 
 /* Renders a second of music through the real audio callback and reports
  * whether it produced sound. Returns 0 when audible. */

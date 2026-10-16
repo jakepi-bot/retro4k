@@ -135,10 +135,14 @@ for L in 1 2 3 4 5 6 7 8 9; do
   line=$("$BIN" --game runner --level $L --seed 42 --frames 2 --debug 1 2>&1 | tail -1)
   b=$(echo "$line" | grep -o 'blocked=[0-9]*' | cut -d= -f2)
   [ "$b" = "0" ] || fail "level $L has $b column(s) no player can pass"
-  echo "  level $L: every column is passable"
+  o=$(echo "$line" | grep -o 'opipe=[0-9]*' | cut -d= -f2)
+  [ "$o" = "0" ] || fail "level $L has $o solid tile(s) sitting on a pipe"
+  e=$(echo "$line" | grep -o 'epipe=[0-9]*' | cut -d= -f2)
+  [ "$e" = "0" ] || fail "level $L has $e enemy(s) stuck on a pipe"
+  echo "  level $L: columns passable, pipes clean"
 done
 
-echo "== BRICK RUNNER: four levels, and the flag moves you on =="
+echo "== BRICK RUNNER: nine levels, and the flag moves you on =="
 ok=0
 for s in 42 7 1 123; do
   out="$("$BIN" --game runner --demo --seed "$s" --frames 3000 --debug 100 2>&1 || true)"
@@ -153,6 +157,14 @@ for s in 42 7 1; do
   if grep -q "won=1" <<<"$out"; then ok=1; echo "  beat the boss and finished the game (seed $s)"; break; fi
 done
 [ "$ok" = 1 ] || fail "the boss could not be beaten on any seed"
+
+echo "== BRICK RUNNER: self-play can finish all nine worlds =="
+ok=0
+for s in 42 7 1; do
+  out="$("$BIN" --game runner --demo --seed "$s" --frames 150000 --debug 2000 2>&1 || true)"
+  if grep -q "won=1" <<<"$out"; then ok=1; echo "  full run reached the final clear (seed $s)"; break; fi
+done
+[ "$ok" = 1 ] || fail "the self-play AI never finished the nine-world run"
 
 echo "== DROP ZONE can clear lines =="
 ok=0

@@ -50,6 +50,7 @@ typedef struct {
     int   kind;
     float flash;      /* brief flash after taking a hit */
     float attack;     /* countdown to the next dodgeable jump */
+    float wind;       /* telegraphed wind-up before the jump   */
     float shot_cd;    /* countdown to the next fired attack  */
     float hit_cd;     /* cannot be damaged again this quickly */
 } Boss;
@@ -102,6 +103,8 @@ static int    g_turn;     /* whose turn it is            */
 
 #define P_SCORE (g_score[g_turn])
 #define P_LIVES (g_lives[g_turn])
+static void play_level_music(void);
+
 #define PL_W       12.0f
 #define PL_H_SMALL 16.0f
 #define PL_H_BIG   24.0f
@@ -198,8 +201,8 @@ static const LevelSpec LEVELS[] = {
         .e  = { {20,12},{36,12},{46,12},{64,12},{76,12},{94,12} }, .ne = 6,
         .flag_x = -1, .boss = 1,
     },
-    {   /* 4 — a short run, then the boss in an arena at the end */
-        "THE GATE",
+    {   /* 4 — W2-1: a high ledge route; this is the proven clearable pattern */
+        "HIGH LEDGE",
         .gaps = { {30,32}, {70,73} }, .ngaps = 2,
         .q  = { {16,9,1}, {50,9,1}, {90,9,0} }, .nq = 3,
         .b  = { {22,28,9}, {56,62,9}, {80,86,9} }, .nb = 3,
@@ -208,16 +211,16 @@ static const LevelSpec LEVELS[] = {
         .e  = { {20,12},{36,12},{46,12},{64,12},{76,12},{94,12} }, .ne = 6,
         .flag_x = 136, .boss = 0,
     },
-    {   /* 5 - a pipeline gauntlet */
-        "PIPELINE II",
+    {   /* 5 — W2-2: a low-ceiling underground valley; proven pipe pattern */
+        "UNDER VALLEY",
         .gaps = { {30,32}, {62,64}, {88,91}, {112,113} }, .ngaps = 4,
         .q  = { {18,9,1}, {44,9,0}, {72,9,1}, {98,9,0}, {124,9,0} }, .nq = 5,
         .b  = { {24,28,9}, {52,58,9}, {76,82,9}, {116,120,9} }, .nb = 4,
         .p  = { {14,3,3}, {38,2,-1}, {68,2,-1}, {94,2,-1}, {128,2,-1} }, .np = 5,
-        .c  = { {31,10},{32,10},{44,8},{62,10},{63,10},{64,10},{70,8},{88,10},{89,10},
-                {112,9},{113,9},{124,8} }, .nc = 12,
-        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{66,12},{78,12},
-                {86,12},{96,12},{108,12},{122,12},{132,12} }, .ne = 12,
+        .c  = { {31,10},{32,10},{44,8},{46,8},{62,10},{63,10},{64,10},{70,8},{88,10},{89,10},
+                {112,9},{113,9},{124,8} }, .nc = 13,
+        .e  = { {22,12},{30,12},{44,12},{52,12},{64,12},{72,12},{80,12},
+                {88,12},{98,12},{110,12},{124,12},{134,12} }, .ne = 12,
         .flag_x = 136, .boss = 0,
     },
     {   /* 6 - a boss behind a short gauntlet */
@@ -363,12 +366,6 @@ static void build_level(const LevelSpec *L)
         }
         add_enemy(L->e[i].x, L->e[i].y, ek);
     }
-    if (g_level == 2) {
-        for (int i = 0; i < g_npipe; i++) {
-            if (g_pipe[i].top > 0 && g_nen < MAX_ENEMY)
-                add_enemy(g_pipe[i].x, g_pipe[i].top - 1, 3);
-        }
-    }
 
     if (L->boss) {
         g_boss.alive     = true;
@@ -380,6 +377,7 @@ static void build_level(const LevelSpec *L)
         g_boss.kind      = L->boss ? L->boss : 1;
         g_boss.flash     = 0.0f;
         g_boss.attack    = 1.0f;
+        g_boss.wind      = 0.0f;
         g_boss.shot_cd   = 1.2f;
         g_boss.hit_cd    = 0.0f;
         g_boss.on_ground = false;
@@ -474,9 +472,10 @@ static void runner_init(void)
     g_level = r4k_start_level() - 1;
     if (g_level < 0) g_level = 0;
     if (g_level >= NLEVELS) g_level = NLEVELS - 1;
-    r4k_music_play(&TUNE_RUNNER);
     build_level(&LEVELS[g_level]);
+    play_level_music();
     reset_player(true);
+    if (r4k_demo()) { g_lives[0] = g_lives[1] = 99; }   /* QA: don't reset the run */
     g_won = false;
 }
 
@@ -489,6 +488,11 @@ static void level_cleared(void)
     r4k_sfx(1046, 180, 55);
 }
 
+static void play_level_music(void)
+{
+    r4k_music_play(LEVELS[g_level].boss ? &TUNE_BOSS : &TUNE_RUNNER);
+}
+
 static void advance_level(void)
 {
     g_level++;
@@ -498,6 +502,7 @@ static void advance_level(void)
         return;
     }
     build_level(&LEVELS[g_level]);
+    play_level_music();
     reset_player(false);
     g_time_left = 300.0f;
     r4k_sfx(760, 120, 45);
@@ -761,18 +766,23 @@ static void update_boss(float dt)
     if (b->x < 106.0f * TILE) { b->x = 106.0f * TILE; b->vx =  38.0f; }
     if (b->x > 131.0f * TILE) { b->x = 131.0f * TILE; b->vx = -38.0f; }
 
-    /* A dodgeable hop every second or so — three stomps are no longer the
-     * only challenge: you have to land one of them under the boss. */
+    /* A dodgeable hop every second or so. The boss crouches for a moment
+     * first, so the attack is telegraphed rather than surprising. */
     b->attack -= dt;
     if (b->attack <= 0.0f && b->on_ground) {
-        float hop = (b->kind == 2) ? -340.0f : (b->kind == 3 ? -380.0f : -295.0f);
-        b->vy = hop;
+        b->wind = 0.35f;                       /* visible wind-up */
         b->attack = 0.95f + (float)(r4k_rand() % 40) / 100.0f;
-        b->shot_cd = (b->kind == 3) ? 0.7f : (b->kind == 2 ? 1.0f : 1.2f);
-        r4k_sfx(520, 60, 40);
+    }
+    if (b->wind > 0.0f) {
+        b->wind -= dt;
+        if (b->wind <= 0.0f && b->on_ground) {
+            float hop = (b->kind == 2) ? -340.0f : (b->kind == 3 ? -380.0f : -295.0f);
+            b->vy = hop;
+            b->shot_cd = (b->kind == 3) ? 0.7f : (b->kind == 2 ? 1.0f : 1.2f);
+            r4k_sfx(520, 60, 40);
+        }
     }
     if (b->hit_cd > 0.0f) b->hit_cd -= dt;
-    if (b->shot_cd  > 0.0f) b->shot_cd  -= dt;
 
     /* Boss also fires a shot so the encounter has to be dodged, not just
        stomped. This is what makes the fight about timing instead of piling
@@ -1288,7 +1298,10 @@ static void draw_player(R4KCanvas *c, int sx, int sy)
     uint32_t pants = R4K_RGB(0x3A,0x4A,0x8C);
     uint32_t hair  = R4K_RGB(0x4A,0x2C,0x18);
     uint32_t dark  = R4K_RGB(0x10,0x14,0x1C);
-    int ph = (int)(g_pl.anim) & 1;
+    /* Three-frame cycle: 0 = lead leg forward, 1 = pass, 2 = other leg
+     * forward. B-held run also lowers the body and drives the arms. */
+    int ph = ((int)(g_pl.anim)) % 3;
+    bool running = g_pl.vx > 120.0f || g_pl.vx < -120.0f;
 
     if (!g_pl.big) {
         r4k_rect(c, sx + 2, sy,     8, 4, hair);          /* cap */
@@ -1297,18 +1310,27 @@ static void draw_player(R4KCanvas *c, int sx, int sy)
         r4k_px(c, sx + 3, sy + 6, dark); r4k_px(c, sx + 8, sy + 6, dark); /* eyes */
         r4k_rect(c, sx + 4, sy + 8,  4, 1, hair);          /* moustache */
         r4k_rect(c, sx + 1, sy + 9, 10, 4, shirt);        /* body */
-        r4k_rect(c, sx + 1, sy + 9, 2, 4, skin);          /* left arm */
-        r4k_rect(c, sx + 9, sy + 9, 2, 4, skin);          /* right arm */
+        if (!g_pl.on_ground) {
+            r4k_rect(c, sx,     sy + 7, 2, 4, skin);       /* raised arms */
+            r4k_rect(c, sx + 9, sy + 7, 2, 4, skin);
+        } else {
+            r4k_rect(c, sx + 1, sy + 9, 2, 4, skin);
+            r4k_rect(c, sx + 9, sy + 9, 2, 4, skin);
+        }
         if (!g_pl.on_ground) {
             r4k_rect(c, sx + 1, sy + 13, 5, 3, pants);
             r4k_rect(c, sx + 7, sy + 13, 4, 3, pants);
-        } else if (ph) {
-            r4k_rect(c, sx + 1, sy + 13, 4, 3, pants);
+        } else if (ph == 0) {
+            r4k_rect(c, sx + 0, sy + 13, 4, 3, pants);     /* lead leg */
             r4k_rect(c, sx + 8, sy + 13, 4, 3, pants);
-        } else {
-            r4k_rect(c, sx + 3, sy + 13, 3, 3, pants);
+        } else if (ph == 1) {
+            r4k_rect(c, sx + 3, sy + 13, 3, 3, pants);     /* pass */
             r4k_rect(c, sx + 7, sy + 13, 3, 3, pants);
+        } else {
+            r4k_rect(c, sx + 1, sy + 13, 4, 3, pants);
+            r4k_rect(c, sx + 8, sy + 13, 5, 3, pants);
         }
+        if (running) { r4k_px(c, sx + 1, sy + 8, shirt); r4k_px(c, sx + 9, sy + 8, shirt); }
         return;
     }
 
@@ -1329,12 +1351,19 @@ static void draw_player(R4KCanvas *c, int sx, int sy)
     if (!g_pl.on_ground) {
         r4k_rect(c, ox + 1, sy + 19, 6, 5, pants);
         r4k_rect(c, ox + 8, sy + 19, 6, 5, pants);
-    } else if (ph) {
-        r4k_rect(c, ox + 2, sy + 19, 5, 5, pants);
+    } else if (ph == 0) {
+        r4k_rect(c, ox,     sy + 19, 5, 5, pants);     /* lead leg */
         r4k_rect(c, ox + 9, sy + 19, 5, 5, pants);
+    } else if (ph == 1) {
+        r4k_rect(c, ox + 3, sy + 19, 4, 5, pants);     /* pass */
+        r4k_rect(c, ox + 8, sy + 19, 4, 5, pants);
     } else {
-        r4k_rect(c, ox + 4, sy + 19, 4, 5, pants);
-        r4k_rect(c, ox + 9, sy + 19, 4, 5, pants);
+        r4k_rect(c, ox + 2, sy + 19, 5, 5, pants);
+        r4k_rect(c, ox + 10, sy + 19, 5, 5, pants);
+    }
+    if (running) {
+        r4k_rect(c, ox - 1, sy + 12, 3, 7, skin);      /* pump arms */
+        r4k_rect(c, ox + 12, sy + 12, 3, 7, skin);
     }
 }
 
@@ -1398,6 +1427,8 @@ static void draw_boss(R4KCanvas *c)
     if (!g_boss.alive) return;
     int sx = (int)(g_boss.x - g_cam), sy = (int)g_boss.y;
     if (sx < -40 || sx > R4K_CANVAS_W + 40) return;
+    bool crouch = (g_boss.wind > 0.0f);
+    if (crouch) sy += 2;
 
     bool lit = (g_boss.flash > 0.0f) && ((((int)(g_boss.flash * 30.0f)) & 1) != 0);
     uint32_t body, trim;
@@ -1420,6 +1451,8 @@ static void draw_boss(R4KCanvas *c)
     r4k_px(c, sx + 15, sy + 11, R4K_RGB(0x10,0x14,0x1C));
     r4k_rect(c, sx + 2, sy + 20, 5, 2, trim);         /* feet */
     r4k_rect(c, sx + 15, sy + 20, 5, 2, trim);
+
+    if (crouch) r4k_frame(c, sx - 1, sy + 22, 22, 3, R4K_RGB(0xE2,0x3E,0x32));
 
     /* hits remaining, so the fight is readable */
     for (int i = 0; i < g_boss.hp; i++)
@@ -1586,6 +1619,34 @@ static int count_tiles(int t)
     return n;
 }
 
+/* Validation helpers, surfaced through --debug so verify.sh can assert them. */
+static int count_blocks_over_pipes(void)
+{
+    int bad = 0;
+    for (int i = 0; i < g_npipe; i++) {
+        int above = g_pipe[i].top - 1;
+        if (above < 0) continue;
+        for (int dx = 0; dx < 2; dx++)
+            if (is_solid_t(g_tile[above][g_pipe[i].x + dx])) bad++;
+    }
+    return bad;
+}
+
+static int count_enemies_stuck_on_pipes(void)
+{
+    int bad = 0;
+    for (int e = 0; e < g_nen; e++) {
+        if (!g_en[e].alive || g_en[e].kind == 3) continue;
+        int bottom = (int)((g_en[e].y + 14.0f) / TILE);
+        for (int i = 0; i < g_npipe; i++) {
+            if (bottom != g_pipe[i].top) continue;
+            int cx = (int)((g_en[e].x + 7.0f) / TILE);
+            if (cx == g_pipe[i].x || cx == g_pipe[i].x + 1) { bad++; break; }
+        }
+    }
+    return bad;
+}
+
 static void runner_debug(char *out, size_t n)
 {
     snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d p=%d big=%d shroom=%d sw=%.1f,%.1f brick=%d q=%d used=%d pipes=%d pipe=%d/%d lvl=%d cleared=%.1f boss=%d/%d",
@@ -1597,7 +1658,8 @@ static void runner_debug(char *out, size_t n)
              g_level + 1, g_cleared_t, (int)g_boss.alive, g_boss.hp);
     {
         size_t l = strlen(out);
-        snprintf(out + l, n > l ? n - l : 0, " blocked=%d", g_blocked);
+        snprintf(out + l, n > l ? n - l : 0, " blocked=%d opipe=%d epipe=%d",
+                 g_blocked, count_blocks_over_pipes(), count_enemies_stuck_on_pipes());
     }
     if (g_boss.alive) {
         size_t l = strlen(out);
