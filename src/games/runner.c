@@ -101,6 +101,9 @@ static float  g_dead_timer;
 static bool   g_two;      /* two players, taking turns   */
 static int    g_turn;     /* whose turn it is            */
 
+/* Palette selected per world band so the three worlds read differently. */
+static uint32_t g_pal_dirt, g_pal_grass, g_pal_brick, g_pal_bricklit;
+
 #define P_SCORE (g_score[g_turn])
 #define P_LIVES (g_lives[g_turn])
 static void play_level_music(void);
@@ -236,7 +239,7 @@ static const LevelSpec LEVELS[] = {
     {   /* 7 - a brick maze */
         "MAZE II",
         .gaps = { {26,28}, {54,56}, {96,98} }, .ngaps = 3,
-        .q  = { {12,9,1}, {40,9,0}, {66,9,1}, {84,9,0}, {110,9,0} }, .nq = 5,
+        .q  = { {12,9,1}, {40,9,0}, {66,9,1}, {78,9,0}, {110,9,0} }, .nq = 5,
         .b  = { {18,24,9}, {30,36,9}, {44,50,9}, {60,65,9}, {67,72,9},
                 {78,82,9}, {88,94,9}, {102,108,9}, {114,120,9} }, .nb = 9,
         .p  = { {39,2,2}, {84,3,-1}, {126,2,-1} }, .np = 3,
@@ -364,7 +367,10 @@ static void build_level(const LevelSpec *L)
             else if (i % 7 == 4) ek = 2;   /* flying turtle */
             else if (i % 9 == 6 && g_level >= 6) ek = 4;   /* bullet */
         }
-        add_enemy(L->e[i].x, L->e[i].y, ek);
+        int ex = L->e[i].x, ey = L->e[i].y;
+        /* An enemy spawned over a pit walks off the edge and falls out of the
+         * world before the camera ever shows it. Skip those placements. */
+        if (ey + 1 < LH && is_solid_t(g_tile[ey + 1][ex])) add_enemy(ex, ey, ek);
     }
 
     if (L->boss) {
@@ -752,14 +758,21 @@ static void update_boss(float dt)
         b->x -= b->vx * dt;
         b->vx = -b->vx;
     }
-    if (!hits(b->x, b->y + 1.0f, 22.0f, 22.0f)) {
-        b->vy += 850.0f * dt;
-        if (b->vy > 400.0f) b->vy = 400.0f;
+    /* Vertical motion must be integrated from vy even while resting: the
+     * old code only moved inside the "airborne" branch, so a hop that set
+     * vy negative was immediately cancelled by the ground probe and the boss
+     * never left the floor. */
+    b->vy += 850.0f * dt;
+    if (b->vy > 400.0f) b->vy = 400.0f;
+    if (b->vy < 0.0f) {
         b->y += b->vy * dt;
         b->on_ground = false;
-    } else {
-        if (b->vy > 0.0f) b->vy = 0.0f;
+    } else if (hits(b->x, b->y + 1.0f, 22.0f, 22.0f)) {
+        b->vy = 0.0f;
         b->on_ground = true;
+    } else {
+        b->y += b->vy * dt;
+        b->on_ground = false;
     }
 
     /* it holds its arena rather than wandering off down the level */
@@ -1249,18 +1262,17 @@ static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
 {
     switch (t) {
     case T_GROUND:
-        /* Shaded dirt with a living grass crown: 4px of green so power-ups
-         * or coins do not seem to sink into the edge. */
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x52,0x33,0x1C));
-        r4k_rect(c, sx, sy, TILE, 4, R4K_RGB(0x5A,0x8C,0x3E));
+        /* Shaded dirt with a living grass crown; palette comes from the world band. */
+        r4k_rect(c, sx, sy, TILE, TILE, g_pal_dirt);
+        r4k_rect(c, sx, sy, TILE, 4, g_pal_grass);
         r4k_hline(c, sx, sy + TILE - 1, TILE, R4K_RGB(0x29,0x16,0x0D));
         r4k_px(c, sx + 4, sy + 8,  R4K_RGB(0x78,0x49,0x24));
         r4k_px(c, sx + 11, sy + 11, R4K_RGB(0x78,0x49,0x24));
         break;
     case T_BRICK:
         /* Fired tile with mortar seams, a highlight crown and a beveled edge */
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0xA0,0x3E,0x23));
-        r4k_rect(c, sx, sy, TILE, 3, R4K_RGB(0xF1,0x84,0x56));
+        r4k_rect(c, sx, sy, TILE, TILE, g_pal_brick);
+        r4k_rect(c, sx, sy, TILE, 3, g_pal_bricklit);
         r4k_rect(c, sx, sy + 3, TILE, 1, R4K_RGB(0x73,0x29,0x14));
         r4k_rect(c, sx, sy + 8, TILE, 2, R4K_RGB(0x5A,0x22,0x10));
         r4k_rect(c, sx, sy + TILE - 2, TILE, 2, R4K_RGB(0x5A,0x22,0x10));
@@ -1472,9 +1484,21 @@ static void draw_powerup(R4KCanvas *c)
 
 static void runner_draw(R4KCanvas *c)
 {
-    uint32_t top = R4K_RGB(0x4A,0x84,0xD8), bot = R4K_RGB(0xA8,0xD0,0xF0);
-    if (g_level >= 6) { top = R4K_RGB(0x2A,0x3A,0x70); bot = R4K_RGB(0x60,0x78,0xA8); }
-    else if (g_level >= 3) { top = R4K_RGB(0x2C,0x3E,0x6A); bot = R4K_RGB(0x5C,0x6C,0x98); }
+    int world = g_level / 3;   /* 0 = day, 1 = underground, 2 = high/castle */
+    uint32_t top, bot, hill;
+    if (world >= 2) {
+        top = R4K_RGB(0x7A,0x3A,0x58); bot = R4K_RGB(0xD0,0x8A,0x68); hill = R4K_RGB(0x8E,0x6A,0x4E);
+        g_pal_dirt = R4K_RGB(0x4A,0x32,0x3A); g_pal_grass = R4K_RGB(0x8E,0x5A,0x4E);
+        g_pal_brick = R4K_RGB(0x64,0x4A,0x5C); g_pal_bricklit = R4K_RGB(0x9A,0x72,0x84);
+    } else if (world == 1) {
+        top = R4K_RGB(0x1E,0x2B,0x44); bot = R4K_RGB(0x4A,0x5C,0x78); hill = R4K_RGB(0x2E,0x66,0x56);
+        g_pal_dirt = R4K_RGB(0x3E,0x38,0x30); g_pal_grass = R4K_RGB(0x4A,0x74,0x5A);
+        g_pal_brick = R4K_RGB(0x5A,0x50,0x44); g_pal_bricklit = R4K_RGB(0x86,0x78,0x64);
+    } else {
+        top = R4K_RGB(0x4A,0x84,0xD8); bot = R4K_RGB(0xA8,0xD0,0xF0); hill = R4K_RGB(0x6E,0xA8,0x74);
+        g_pal_dirt = R4K_RGB(0x52,0x33,0x1C); g_pal_grass = R4K_RGB(0x5A,0x8C,0x3E);
+        g_pal_brick = R4K_RGB(0xA0,0x3E,0x23); g_pal_bricklit = R4K_RGB(0xF1,0x84,0x56);
+    }
     r4k_gradient(c, top, bot);
 
     /* distant hills, so scrolling is visible */
@@ -1484,7 +1508,7 @@ static void runner_draw(R4KCanvas *c)
         int hh = 34 + (i % 3) * 12;
         for (int k = 0; k < hh; k++) {
             int w = (k + 1) * 3;   /* narrow at the top, wide at the base */
-            r4k_hline(c, hx - w / 2 + 40, 240 - 32 - hh + k, w, R4K_RGB(0x6E,0xA8,0x74));
+            r4k_hline(c, hx - w / 2 + 40, 240 - 32 - hh + k, w, hill);
         }
     }
 
