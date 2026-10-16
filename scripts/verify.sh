@@ -149,7 +149,7 @@ done
 echo "== BRICK RUNNER: the boss can be beaten =="
 ok=0
 for s in 42 7 1; do
-  out="$("$BIN" --game runner --level 8 --demo --seed "$s" --frames 12000 --debug 200 2>&1 || true)"
+  out="$("$BIN" --game runner --level 9 --demo --seed "$s" --frames 20000 --debug 500 2>&1 || true)"
   if grep -q "won=1" <<<"$out"; then ok=1; echo "  beat the boss and finished the game (seed $s)"; break; fi
 done
 [ "$ok" = 1 ] || fail "the boss could not be beaten on any seed"

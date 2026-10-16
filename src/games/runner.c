@@ -47,7 +47,15 @@ typedef struct {
     int   hp;
     float flash;      /* brief flash after taking a hit */
     float attack;     /* countdown to the next dodgeable jump */
+    float shot_cd;    /* countdown to the next fired attack  */
+    float hit_cd;     /* cannot be damaged again this quickly */
 } Boss;
+
+typedef struct { float x, y, vx; bool alive; } BossShot;
+
+static BossShot g_bshot[4];
+
+
 
 #define MAX_ENEMY 16
 #define MAX_PART  24
@@ -165,7 +173,7 @@ static const LevelSpec LEVELS[] = {
         .p  = { {14,3,3}, {38,2,-1}, {68,2,-1}, {94,2,-1}, {128,2,-1} }, .np = 5,
         .c  = { {31,10},{32,10},{44,8},{62,10},{63,10},{64,10},{70,8},{88,10},{89,10},
                 {112,9},{113,9},{124,8} }, .nc = 12,
-        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{68,12},{78,12},
+        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{66,12},{78,12},
                 {86,12},{96,12},{108,12},{122,12},{132,12} }, .ne = 12,
         .flag_x = 136, .boss = 0,
     },
@@ -197,7 +205,7 @@ static const LevelSpec LEVELS[] = {
         .p  = { {14,3,3}, {38,2,-1}, {68,2,-1}, {94,2,-1}, {128,2,-1} }, .np = 5,
         .c  = { {31,10},{32,10},{44,8},{62,10},{63,10},{64,10},{70,8},{88,10},{89,10},
                 {112,9},{113,9},{124,8} }, .nc = 12,
-        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{68,12},{78,12},
+        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{66,12},{78,12},
                 {86,12},{96,12},{108,12},{122,12},{132,12} }, .ne = 12,
         .flag_x = 136, .boss = 0,
     },
@@ -220,11 +228,22 @@ static const LevelSpec LEVELS[] = {
         .p  = { {39,2,2}, {84,3,-1}, {126,2,-1} }, .np = 3,
         .c  = { {27,10},{28,10},{40,8},{54,10},{55,10},{56,10},{66,8},{84,8},
                 {96,10},{97,10},{98,10},{110,8} }, .nc = 12,
-        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{68,12},{78,12},
+        .e  = { {20,12},{26,12},{42,12},{48,12},{60,12},{66,12},{78,12},
                 {86,12},{96,12},{108,12},{122,12},{132,12} }, .ne = 12,
         .flag_x = 136, .boss = 0,
     },
-    {   /* 8 - the final boss in a proven arena */
+    {   /* 8 - high ground and long gaps */
+        "SKY BRIDGE",
+        .gaps = { {40,41}, {70,72}, {100,102}, {128,129} }, .ngaps = 4,
+        .q  = { {14,9,1}, {34,9,0}, {58,8,1}, {84,9,0}, {108,9,0} }, .nq = 5,
+        .b  = { {17,19,9}, {40,44,9}, {62,66,9}, {90,94,9}, {112,118,9} }, .nb = 5,
+        .p  = { {50,2,-1}, {80,3,-1} }, .np = 2,
+        .c  = { {21,8},{22,8},{23,8},{40,7},{41,7},{59,9},{70,10},{71,10},{72,10},
+                {85,8},{100,9},{101,9},{128,9} }, .nc = 13,
+        .e  = { {36,12},{46,12},{76,12},{94,12},{110,12},{124,12} }, .ne = 6,
+        .flag_x = 136, .boss = 0,
+    },
+    {   /* 9 - the final boss in a proven arena */
         "FINAL BOSS",
         .gaps = { {30,32}, {70,73} }, .ngaps = 2,
         .q  = { {16,9,1}, {50,9,1}, {90,9,0} }, .nq = 3,
@@ -335,8 +354,11 @@ static void build_level(const LevelSpec *L)
         g_boss.hp        = 3;
         g_boss.flash     = 0.0f;
         g_boss.attack    = 1.0f;
+        g_boss.shot_cd   = 1.2f;
+        g_boss.hit_cd    = 0.0f;
         g_boss.on_ground = false;
     }
+    for (int i = 0; i < 4; i++) g_bshot[i].alive = false;
 
     g_blocked = count_impassable_columns();
 }
@@ -719,7 +741,28 @@ static void update_boss(float dt)
     if (b->attack <= 0.0f && b->on_ground) {
         b->vy = -295.0f;
         b->attack = 1.05f + (float)(r4k_rand() % 50) / 100.0f;
+        b->shot_cd = 1.2f;
         r4k_sfx(520, 60, 40);
+    }
+    if (b->hit_cd > 0.0f) b->hit_cd -= dt;
+    if (b->shot_cd  > 0.0f) b->shot_cd  -= dt;
+
+    /* Boss also fires a shot so the encounter has to be dodged, not just
+       stomped. This is what makes the fight about timing instead of piling
+       three jumps on top of one another. */
+    b->shot_cd -= dt;
+    if (b->shot_cd <= 0.0f && b->on_ground) {
+        for (int k = 0; k < 4; k++) {
+            if (g_bshot[k].alive) continue;
+            float d = (g_pl.x > b->x) ? 1.0f : -1.0f;
+            g_bshot[k].x = b->x + 10.0f;
+            g_bshot[k].y = b->y + 8.0f;
+            g_bshot[k].vx = d * 180.0f;
+            g_bshot[k].alive = true;
+            r4k_sfx(330, 60, 35);
+            break;
+        }
+        b->shot_cd = 1.2f + (float)(r4k_rand() % 60) / 100.0f;
     }
 
     if (g_dead || g_won) return;
@@ -730,10 +773,11 @@ static void update_boss(float dt)
 
     bool stomping = (g_pl.vy > 60.0f) &&
                     (g_pl.y + PL_H - g_pl.vy * dt <= b->y + 10.0f);
-    if (stomping) {
+    if (stomping && b->hit_cd <= 0.0f) {
         g_pl.vy = -350.0f;
         b->hp--;
         b->flash = 0.4f;
+        b->hit_cd = 0.90f;
         P_SCORE += 400;
         r4k_sfx(240, 130, 50);
         /* A boss survives a stomp, so unlike an enemy the player is STILL
@@ -951,13 +995,26 @@ static void ai_input(R4KPad *p)
     /* A boss fight needs different behaviour from a level: running right just
      * runs away from it, and the boss holds its arena so it cannot follow.
      * Close on it and hop when we are near enough to land on its head. */
+    /* Dodge boss shots: jump when one is heading toward Mario at foot level. */
+    bool dodge_shot = false;
+    for (int k = 0; k < 4; k++) {
+        if (!g_bshot[k].alive) continue;
+        BossShot *ss = &g_bshot[k];
+        if (fabsf(ss->y - (g_pl.y + 4.0f)) > 12.0f) continue;
+        if (ss->vx < 0.0f && ss->x > g_pl.x && ss->x - g_pl.x < 135.0f) dodge_shot = true;
+        if (ss->vx > 0.0f && ss->x < g_pl.x && g_pl.x - ss->x < 135.0f) dodge_shot = true;
+    }
+
     if (g_boss.alive && fabsf(g_boss.x - g_pl.x) < 260.0f) {
         float d = g_boss.x - g_pl.x;          /* + means it is to our right */
         if (d > 6.0f)       p->held[R4K_RIGHT] = true;
         else if (d < -6.0f) p->held[R4K_LEFT]  = true;
 
         float close = 148.0f + fabsf(g_boss.vx);
-        if (g_pl.on_ground && fabsf(d) < close * 0.5f) {
+        if (dodge_shot) {
+            p->pressed[R4K_A] = true;
+            p->held[R4K_A] = true;
+        } else if (g_pl.on_ground && fabsf(d) < close * 0.5f) {
             p->pressed[R4K_A] = true;
             p->held[R4K_A] = true;
         } else if (g_pl.vy < 0.0f) {
@@ -1051,6 +1108,30 @@ static void runner_update(const R4KPad *pads, int npads, float dt)
     update_player(dt, p);
     update_enemies(dt);
     update_boss(dt);
+
+    /* Move and collide boss shots. */
+    if (!g_won && !g_dead) {
+        for (int k = 0; k < 4; k++) {
+            BossShot *s = &g_bshot[k];
+            if (!s->alive) continue;
+            s->x += s->vx * dt;
+            if (s->x < g_cam - 40.0f || s->x > g_cam + R4K_CANVAS_W + 40.0f) {
+                s->alive = false; continue;
+            }
+            if (g_pl.x < s->x + 4.0f && g_pl.x + PL_W > s->x - 4.0f &&
+                g_pl.y < s->y + 6.0f && g_pl.y + PL_H > s->y - 6.0f) {
+                if (g_invuln > 0.0f) {
+                    r4k_sfx(180, 30, 20);
+                } else if (g_pl.big) {
+                    shrink_player();
+                } else {
+                    kill_player();
+                }
+                s->alive = false;
+            }
+        }
+    }
+
     update_powerup(dt);
     update_particles(dt);
     update_bumps(dt);
@@ -1135,12 +1216,12 @@ static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
     case T_QMUSH: {
         r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0xEC,0xC4,0x48));
         r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x8A,0x6E,0x20));
-        r4k_text(c, sx + 5, sy + 4, "?", R4K_RGB(0x5A,0x40,0x10), 1);
+        r4k_text(c, sx + 5, sy + 4, "?", R4K_RGB(0x18,0x18,0x18), 1);
         break;
     }
     case T_USED:
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x8A,0x6E,0x4A));
-        r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x5A,0x46,0x2E));
+        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x4E,0x3A,0x24));
+        r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x2E,0x26,0x14));
         break;
     case T_COIN: {
         int cx = sx + TILE / 2, cy = sy + TILE / 2;
@@ -1164,14 +1245,14 @@ static void draw_player(R4KCanvas *c, int sx, int sy)
     int ph = (int)(g_pl.anim) & 1;
 
     if (!g_pl.big) {
-        /* small: shoulders 10 wide, 16 tall */
-        r4k_rect(c, sx + 2, sy,     8, 4, hair);
-        r4k_rect(c, sx + 2, sy + 3, 8, 5, skin);
-        r4k_px(c, sx + 4, sy + 5, dark);
-        r4k_px(c, sx + 7, sy + 5, dark);
-        r4k_rect(c, sx + 1, sy + 8, 10, 5, shirt);
-        r4k_rect(c, sx + 2, sy + 8, 2, 5, skin);   /* arms */
-        r4k_rect(c, sx + 8, sy + 8, 2, 5, skin);
+        r4k_rect(c, sx + 2, sy,     8, 4, hair);          /* cap */
+        r4k_rect(c, sx + 1, sy + 3, 10, 6, skin);         /* face */
+        r4k_rect(c, sx + 3, sy + 5,  6, 2, hair);          /* brow */
+        r4k_px(c, sx + 3, sy + 6, dark); r4k_px(c, sx + 8, sy + 6, dark); /* eyes */
+        r4k_rect(c, sx + 4, sy + 8,  4, 1, hair);          /* moustache */
+        r4k_rect(c, sx + 1, sy + 9, 10, 4, shirt);        /* body */
+        r4k_rect(c, sx + 1, sy + 9, 2, 4, skin);          /* left arm */
+        r4k_rect(c, sx + 9, sy + 9, 2, 4, skin);          /* right arm */
         if (!g_pl.on_ground) {
             r4k_rect(c, sx + 1, sy + 13, 5, 3, pants);
             r4k_rect(c, sx + 7, sy + 13, 4, 3, pants);
@@ -1308,8 +1389,17 @@ static void runner_draw(R4KCanvas *c)
         draw_enemy(c, e);
     }
 
-    draw_powerup(c);
     draw_boss(c);
+
+    /* boss shots */
+    for (int k = 0; k < 4; k++) {
+        if (!g_bshot[k].alive) continue;
+        int bsx = (int)(g_bshot[k].x - g_cam);
+        if (bsx < -8 || bsx > R4K_CANVAS_W + 8) continue;
+        r4k_rect(c, bsx - 2, (int)g_bshot[k].y - 2, 4, 4, R4K_RGB(0xEC,0xC4,0x48));
+    }
+
+    draw_powerup(c);
 
     for (int i = 0; i < MAX_PART; i++) {
         Particle *q = &g_part[i];
