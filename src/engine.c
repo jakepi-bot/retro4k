@@ -71,6 +71,7 @@ typedef struct {
     int   limit;
     int   debug_every;
     bool  audio_selftest;
+    bool  present_info;
     int   frames;
     int   start_game;   /* index or -1 */
     ScriptStep script[MAX_SCRIPT];
@@ -322,16 +323,35 @@ static void write_ppm(const char *path, const R4KCanvas *c)
     fclose(f);
 }
 
+/* Largest whole multiple of the canvas that fits inside w x h. */
+static int fit_scale(int w, int h)
+{
+    int s = w / R4K_CANVAS_W;
+    int sy = h / R4K_CANVAS_H;
+    if (sy < s) s = sy;
+    return s < 1 ? 1 : s;
+}
+
 static void present(App *app)
 {
+    (void)app;
     int ww = 0, wh = 0;
-    if (g_win) SDL_GetWindowSize(g_win, &ww, &wh);
+
+    /* Ask the RENDERER how large its output is, in real pixels.
+     *
+     * SDL_GetWindowSize reports logical points, and on a Retina or otherwise
+     * scaled macOS display that is only half the actual pixel count. Using it
+     * computed the scale from the point size, so the game drew into a quarter
+     * of the window with black bars around it — it looked tiny and seemed to
+     * ignore the display's scaling. The renderer's output size is in pixels and
+     * is right on every platform. */
+    if (g_ren) SDL_GetRendererOutputSize(g_ren, &ww, &wh);
+    if (ww <= 0 || wh <= 0) {
+        if (g_win) SDL_GetWindowSize(g_win, &ww, &wh);
+    }
     if (ww <= 0 || wh <= 0) return;
 
-    int scale = ww / R4K_CANVAS_W;
-    int sy = wh / R4K_CANVAS_H;
-    if (sy < scale) scale = sy;
-    if (scale < 1) scale = 1;
+    int scale = fit_scale(ww, wh);
 
     int dw = R4K_CANVAS_W * scale;
     int dh = R4K_CANVAS_H * scale;
@@ -348,6 +368,44 @@ static void present(App *app)
             SDL_RenderDrawLine(g_ren, dst.x, y, dst.x + dst.w - 1, y);
     }
     SDL_RenderPresent(g_ren);
+}
+
+/* Open at the largest whole multiple of the canvas that fits comfortably on
+ * the display, so the game is neither a postage stamp on a laptop nor a sliver
+ * on a 4K panel. */
+static void default_window_size(int *w, int *h)
+{
+    int aw = 1280, ah = 960;
+    SDL_Rect b;
+    if (SDL_GetDisplayUsableBounds(0, &b) == 0) { aw = b.w; ah = b.h; }
+
+    int best = 1;
+    for (int s = 1; s <= 8; s++) {
+        if (R4K_CANVAS_W * s <= aw * 80 / 100 && R4K_CANVAS_H * s <= ah * 80 / 100)
+            best = s;
+    }
+    *w = R4K_CANVAS_W * best;
+    *h = R4K_CANVAS_H * best;
+}
+
+/* Reports what the window and the renderer actually think their sizes are, so
+ * "the game is tiny on my Mac" is answerable with one command. On a Retina
+ * display output(px) is twice window(pts) and that is exactly the bug this
+ * guards against. */
+static int present_info(void)
+{
+    int ww = 0, wh = 0, ow = 0, oh = 0;
+    if (g_win) SDL_GetWindowSize(g_win, &ww, &wh);
+    if (g_ren) SDL_GetRendererOutputSize(g_ren, &ow, &oh);
+    int s = (ow / R4K_CANVAS_W < oh / R4K_CANVAS_H) ? ow / R4K_CANVAS_W : oh / R4K_CANVAS_H;
+    if (s < 1) s = 1;
+    printf("window(pts)=%dx%d  output(px)=%dx%d  scale=%dx  shown=%dx%d\n",
+           ww, wh, ow, oh, s, R4K_CANVAS_W * s, R4K_CANVAS_H * s);
+    printf("%s\n", (ow == ww && oh == wh)
+                   ? "output matches the window in points: no HiDPI scaling in play"
+                   : "output is larger than the window in points: HiDPI, and the "
+                     "renderer size is what the game scales against");
+    return 0;
 }
 
 /* ------------------------------------------------------------------ setup */
@@ -414,10 +472,33 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
             const char *id = argv[++i];
             for (int g = 0; g < ngames; g++)
                 if (!strcmp(games[g]->id, id)) app.start_game = g;
+        } else if (!strcmp(argv[i], "--present-info")) {
+            app.present_info = true;
         } else if (!strcmp(argv[i], "--audio-selftest")) {
             app.audio_selftest = true;
         } else if (!strcmp(argv[i], "--selfcheck")) {
             int bad = r4k_launcher_selfcheck(games, ngames);
+
+            /* The scaling had a real bug: it was computed from the window size
+             * in logical points, which on a Retina Mac is half the pixel count,
+             * so the game drew into a quarter of the window. These cases pin
+             * the arithmetic — given the pixel size, a 960x720-point window on
+             * a 2x display is 1920x1440 pixels and must scale 6x, not 3x. */
+            printf("  scaling: %dx%d px -> %dx  (window 960x720 pts on a 2x display)\n",
+                   1920, 1440, fit_scale(1920, 1440));
+            printf("  scaling: %dx%d px -> %dx  (same window, an unscaled display)\n",
+                   960, 720, fit_scale(960, 720));
+            printf("  scaling: %dx%d px -> %dx  (3840x2160 4K panel, fullscreen)\n",
+                   3840, 2160, fit_scale(3840, 2160));
+            if (fit_scale(1920, 1440) != 6) {
+                printf("  scaling: WRONG — a HiDPI window is not being scaled to fill\n");
+                bad++;
+            }
+            if (fit_scale(3840, 2160) != 9) {
+                printf("  scaling: WRONG — a 4K panel should give 9x\n");
+                bad++;
+            }
+
             printf("selfcheck: %s\n", bad ? "FAILED" : "ok");
             return bad ? 1 : 0;
         } else if (!strcmp(argv[i], "--list-games")) {
@@ -456,8 +537,10 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
     open_controllers();
 
     Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    int winw = R4K_CANVAS_W * 4, winh = R4K_CANVAS_H * 4;
+    default_window_size(&winw, &winh);
     g_win = SDL_CreateWindow("retro4k", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                             R4K_CANVAS_W * 4, R4K_CANVAS_H * 4, flags);
+                             winw, winh, flags);
     if (!g_win) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
         SDL_Quit();
@@ -472,6 +555,14 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
         return 1;
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "nearest");
+
+    if (app.present_info) {
+        int rc = present_info();
+        SDL_DestroyRenderer(g_ren);
+        SDL_DestroyWindow(g_win);
+        SDL_Quit();
+        return rc;
+    }
     g_tex = SDL_CreateTexture(g_ren, SDL_PIXELFORMAT_ARGB8888,
                               SDL_TEXTUREACCESS_STREAMING, R4K_CANVAS_W, R4K_CANVAS_H);
     g_canvas.w = R4K_CANVAS_W;

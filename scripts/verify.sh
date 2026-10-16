@@ -96,6 +96,23 @@ case "$shrink" in
   *) fail "a grown player did not shrink on being hit: $shrink" ;;
 esac
 
+echo "== pipes have rims and actually work =="
+# Standing on a pipe, DOWN must warp to its partner (pipe 2, world x=1536 ->
+# x=1538 after the spawn offset). We try three different frames for the press:
+# on_ground used to be true only one frame in three while standing still, so
+# two of these three would silently do nothing.
+pipe_ok=0
+for off in 0 1 2; do
+  line=$("$BIN" --game runner --players 1 --seed 42 --frames 400 \
+         --script "1-296:right,284-296:a,$((330+off))-$((340+off)):down" \
+         --debug 396 2>&1 | tail -1)
+  case "$line" in
+    *"x=1538"*) pipe_ok=$((pipe_ok + 1)) ;;
+  esac
+done
+[ "$pipe_ok" = "3" ] || fail "a DOWN press on a pipe only worked $pipe_ok of 3 times"
+echo "  DOWN on a pipe warps to its partner, on any frame the press lands"
+
 echo "== BRICK RUNNER can reach the flag =="
 ok=0
 for s in 42 7 1; do

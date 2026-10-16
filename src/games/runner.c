@@ -54,7 +54,19 @@ static Enemy  g_en[MAX_ENEMY];
 static Powerup g_pw;
 static Particle g_part[MAX_PART];
 static Bump     g_bump[MAX_BUMP];
-static int      g_nbump;
+static int    g_nbump;
+
+/* Pipes are recorded so they can be drawn with a rim and so DOWN on one can
+ * take you somewhere. warp is an index into this table, or -1 for a plain
+ * pipe. */
+#define MAX_PIPES 8
+typedef struct { int x, top, warp; } Pipe;
+static Pipe  g_pipe[MAX_PIPES];
+static int   g_npipe;
+static float g_pipe_t;        /* > 0 while entering or leaving a pipe */
+static int   g_pipe_dir;      /* 1 entering, -1 emerging, 0 idle */
+static int   g_pipe_from;     /* which pipe we went into */
+static int   g_pipe_draw;     /* which pipe to mask the sprite behind */
 static int    g_nen;
 static float  g_cam;
 static int    g_score[2], g_coins, g_lives[2];
@@ -120,13 +132,24 @@ static void build_level(void)
     for (int x = 108; x <= 114; x++) if (x != 112) set_t(x, 5, T_BRICK);
     for (int x = 122; x <= 128; x++) if (x != 126) set_t(x, 5, T_BRICK);
 
-    /* pipes: 2 tiles wide, sitting on the ground */
-    struct { int x, h; } pipes[] = { {26, 2}, {58, 3}, {96, 2}, {132, 2} };
-    for (size_t i = 0; i < sizeof pipes / sizeof pipes[0]; i++)
+    /* pipes: 2 tiles wide, sitting on the ground. warp >= 0 means DOWN on this
+     * pipe takes you to the top of that pipe — the classic shortcut. */
+    struct { int x, h, warp; } pipes[] = {
+        { 26, 2, 2 }, { 58, 3, -1 }, { 96, 2, -1 }, { 132, 2, -1 },
+    };
+    g_npipe = 0;
+    for (size_t i = 0; i < sizeof pipes / sizeof pipes[0]; i++) {
         for (int y = 13 - pipes[i].h; y <= 12; y++) {
             set_t(pipes[i].x, y, T_PIPE);
             set_t(pipes[i].x + 1, y, T_PIPE);
         }
+        if (g_npipe < MAX_PIPES) {
+            g_pipe[g_npipe].x    = pipes[i].x;
+            g_pipe[g_npipe].top  = 13 - pipes[i].h;
+            g_pipe[g_npipe].warp = pipes[i].warp;
+            g_npipe++;
+        }
+    }
 
     /* coins: arcs over the pits and a few free ones */
     const int cx[] = { 21, 22, 23, 44, 45, 63, 64, 76, 77, 78, 92, 93, 104, 105, 118, 119 };
@@ -189,6 +212,9 @@ static void reset_player(bool full)
     g_invuln = 0.0f;
     g_pw.alive = false;
     g_nbump = 0;
+    g_pipe_t = 0.0f;
+    g_pipe_dir = 0;
+    g_pipe_draw = -1;
     for (int i = 0; i < MAX_PART; i++) g_part[i].life = 0.0f;
     g_cam = 0.0f;
     if (full) {
@@ -380,6 +406,66 @@ static void update_bumps(float dt)
     }
 }
 
+/* --------------------------------------------------------- pipes and warps */
+
+/* Index of the pipe the player is standing on top of, or -1. */
+static int pipe_stand_on(void)
+{
+    if (!g_pl.on_ground) return -1;
+    int cx = (int)((g_pl.x + PL_W / 2.0f) / TILE);
+    int by = (int)((g_pl.y + PL_H + 1.0f) / TILE);   /* the row under the feet */
+    for (int i = 0; i < g_npipe; i++) {
+        if (g_pipe[i].top != by) continue;
+        if (cx == g_pipe[i].x || cx == g_pipe[i].x + 1) return i;
+    }
+    return -1;
+}
+
+/* How far the sprite should be sunk into the pipe right now, in pixels. */
+static int pipe_sink(void)
+{
+    if (g_pipe_dir > 0) {
+        float p = 1.0f - g_pipe_t / 0.55f;
+        if (p < 0.0f) p = 0.0f;
+        if (p > 1.0f) p = 1.0f;
+        return (int)(p * (PL_H + 4.0f));
+    }
+    if (g_pipe_dir < 0) {
+        float p = g_pipe_t / 0.45f;
+        if (p < 0.0f) p = 0.0f;
+        if (p > 1.0f) p = 1.0f;
+        return (int)(p * (PL_H + 4.0f));
+    }
+    return 0;
+}
+
+static void update_pipe_warp(float dt)
+{
+    g_pipe_t -= dt;
+    if (g_pipe_t > 0.0f) return;
+
+    if (g_pipe_dir > 0) {
+        int w = g_pipe[g_pipe_from].warp;
+        if (w < 0 || w >= g_npipe) { g_pipe_dir = 0; return; }
+        g_pl.x  = (float)(g_pipe[w].x * TILE) + 2.0f;
+        g_pl.y  = (float)(g_pipe[w].top * TILE) - PL_H;
+        g_pl.vx = g_pl.vy = 0.0f;
+        g_pl.on_ground = true;
+        /* keep the camera sane across the jump */
+        float target = g_pl.x + PL_W / 2.0f - R4K_CANVAS_W / 2.0f;
+        if (target < 0.0f) target = 0.0f;
+        float maxcam = (float)(LW * TILE - R4K_CANVAS_W);
+        if (target > maxcam) target = maxcam;
+        g_cam = target;
+        g_pipe_draw = w;
+        g_pipe_t = 0.45f;
+        g_pipe_dir = -1;
+        r4k_sfx(620, 110, 40);
+    } else {
+        g_pipe_dir = 0;
+    }
+}
+
 static void update_player(float dt, const R4KPad *p)
 {
     const float ACCEL = 900.0f, MAXV = 148.0f, FRIC = 1500.0f;
@@ -493,7 +579,20 @@ static void update_player(float dt, const R4KPad *p)
     }
     if (g_pl.on_ground) g_pl.coyote = 0.10f;
     if (frac > 0.0f && g_pl.vy != 0.0f) {
-        if (!hits(g_pl.x, g_pl.y + sgn * frac, PL_W, PL_H)) g_pl.y += sgn * frac;
+        if (!hits(g_pl.x, g_pl.y + sgn * frac, PL_W, PL_H)) {
+            g_pl.y += sgn * frac;
+        } else if (sgn > 0.0f) {
+            /* Blocked while descending: we are resting on something, even
+             * though the sub-pixel step never crossed a whole pixel boundary.
+             *
+             * This matters more than it looks. Gravity adds 25px/s per frame,
+             * which is 0.42px — so while standing still it takes three frames
+             * to accumulate a whole pixel, and only on that third frame did the
+             * integer loop run and set on_ground. Everything gated on on_ground
+             * (coyote time, standing on a pipe) therefore flickered at 20Hz. */
+            g_pl.on_ground = true;
+            g_pl.coyote = 0.10f;
+        }
     }
 
     if (g_pl.vx != 0.0f && g_pl.on_ground) g_pl.anim += dt * 10.0f;
@@ -618,6 +717,19 @@ static void runner_update(const R4KPad *pads, int npads, float dt)
     g_time_left -= dt * 2.5f;
     if (g_time_left <= 0.0f) { g_time_left = 0.0f; kill_player(); return; }
 
+    /* A pipe is a way in: DOWN on top of one takes you to its partner. */
+    if (g_pipe_t <= 0.0f && p->pressed[R4K_DOWN]) {
+        int pi = pipe_stand_on();
+        if (pi >= 0 && g_pipe[pi].warp >= 0) {
+            g_pipe_from = pi;
+            g_pipe_draw = pi;
+            g_pipe_t    = 0.55f;
+            g_pipe_dir  = 1;
+            r4k_sfx(300, 150, 40);
+        }
+    }
+    if (g_pipe_t > 0.0f) { update_pipe_warp(dt); return; }
+
     update_player(dt, p);
     update_enemies(dt);
     update_powerup(dt);
@@ -641,6 +753,45 @@ static void runner_update(const R4KPad *pads, int npads, float dt)
 }
 
 /* --------------------------------------------------------------- drawing */
+
+/* A pipe is a shaft with a rim on top, and the rim is wider than the shaft —
+ * that lip is what makes it read as a pipe rather than a green column. */
+static void draw_pipe(R4KCanvas *c, int tx, int ty, int sx, int sy)
+{
+    const bool top     = (ty == 0) || (g_tile[ty - 1][tx] != T_PIPE);
+    /* is_left means "this tile IS the left-hand column", i.e. there is no pipe
+     * to our left. Testing the opposite — whether a pipe sits to our left —
+     * and then using it as "am I the left column" put the highlight and the
+     * rim lip on the wrong sides, so the pipe read as a flat green block. */
+    const bool is_left = (tx == 0) || (g_tile[ty][tx - 1] != T_PIPE);
+
+    uint32_t body = R4K_RGB(0x3E,0x9E,0x5C);
+    uint32_t lit  = R4K_RGB(0x8A,0xDC,0xA0);
+    uint32_t dk   = R4K_RGB(0x24,0x70,0x3E);
+    uint32_t edge = R4K_RGB(0x12,0x3E,0x24);
+
+    r4k_rect(c, sx, sy, TILE, TILE, body);
+    if (is_left) {
+        r4k_rect(c, sx + 2, sy, 3, TILE, lit);        /* highlight, left side */
+        r4k_vline(c, sx, sy, TILE, edge);
+    } else {
+        r4k_rect(c, sx + TILE - 4, sy, 3, TILE, dk);  /* shade, right side */
+        r4k_vline(c, sx + TILE - 1, sy, TILE, edge);
+    }
+
+    if (!top) return;
+
+    int rl = is_left ? sx - 2 : sx;      /* the lip is proud on the outside only */
+    int rw = TILE + 2;
+    int rh = 7;
+    r4k_rect(c, rl, sy, rw, rh, body);
+    r4k_rect(c, rl + 2, sy + 2, rw - 4, 3, lit);
+    r4k_hline(c, rl, sy, rw, edge);
+    r4k_hline(c, rl, sy + rh - 1, rw, edge);
+    r4k_vline(c, rl, sy, rh, edge);
+    r4k_vline(c, rl + rw - 1, sy, rh, edge);
+    r4k_vline(c, sx + (is_left ? 0 : TILE - 1), sy + rh, TILE - rh, edge);
+}
 
 static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
 {
@@ -672,11 +823,6 @@ static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
         r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x8A,0x6E,0x4A));
         r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x5A,0x46,0x2E));
         break;
-    case T_PIPE:
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x3E,0x9E,0x5C));
-        r4k_vline(c, sx + 2, sy, TILE, R4K_RGB(0x7A,0xD0,0x92));
-        r4k_vline(c, sx + TILE - 2, sy, TILE, R4K_RGB(0x22,0x6A,0x3C));
-        break;
     case T_COIN: {
         int cx = sx + TILE / 2, cy = sy + TILE / 2;
         r4k_rect(c, cx - 3, cy - 5, 6, 10, R4K_RGB(0xEC,0xC4,0x48));
@@ -695,28 +841,54 @@ static void draw_player(R4KCanvas *c, int sx, int sy)
     uint32_t shirt = R4K_RGB(0xE2,0x3E,0x32);
     uint32_t pants = R4K_RGB(0x3A,0x4A,0x8C);
     uint32_t hair  = R4K_RGB(0x4A,0x2C,0x18);
-    bool big = g_pl.big;
-    int torso = big ? 7 : 5;              /* a grown player has a longer body */
-
-    r4k_rect(c, sx + 2, sy,     8, 4, hair);
-    r4k_rect(c, sx + 2, sy + 3, 8, 5, skin);
-    r4k_px(c, sx + 4, sy + 5, R4K_RGB(0x10,0x14,0x1C));
-    r4k_px(c, sx + 7, sy + 5, R4K_RGB(0x10,0x14,0x1C));
-    r4k_rect(c, sx + 1, sy + 8, 10, torso, shirt);
-    r4k_rect(c, sx + 2, sy + 8, 2, torso, skin);   /* arms */
-    r4k_rect(c, sx + 8, sy + 8, 2, torso, skin);
-
-    int ly = sy + 8 + torso;
+    uint32_t dark  = R4K_RGB(0x10,0x14,0x1C);
     int ph = (int)(g_pl.anim) & 1;
+
+    if (!g_pl.big) {
+        /* small: shoulders 10 wide, 16 tall */
+        r4k_rect(c, sx + 2, sy,     8, 4, hair);
+        r4k_rect(c, sx + 2, sy + 3, 8, 5, skin);
+        r4k_px(c, sx + 4, sy + 5, dark);
+        r4k_px(c, sx + 7, sy + 5, dark);
+        r4k_rect(c, sx + 1, sy + 8, 10, 5, shirt);
+        r4k_rect(c, sx + 2, sy + 8, 2, 5, skin);   /* arms */
+        r4k_rect(c, sx + 8, sy + 8, 2, 5, skin);
+        if (!g_pl.on_ground) {
+            r4k_rect(c, sx + 1, sy + 13, 5, 3, pants);
+            r4k_rect(c, sx + 7, sy + 13, 4, 3, pants);
+        } else if (ph) {
+            r4k_rect(c, sx + 1, sy + 13, 4, 3, pants);
+            r4k_rect(c, sx + 8, sy + 13, 4, 3, pants);
+        } else {
+            r4k_rect(c, sx + 3, sy + 13, 3, 3, pants);
+            r4k_rect(c, sx + 7, sy + 13, 3, 3, pants);
+        }
+        return;
+    }
+
+    /* Grown: 14 wide and 24 tall, with a taller cap, a broader face, wider
+     * shoulders and longer legs. It has to read as a DIFFERENT, bigger
+     * character — not the small one shifted up. The hitbox stays 12 wide, so
+     * the sprite is drawn one pixel proud on each side. */
+    int ox = sx - 1;
+    r4k_rect(c, ox + 2, sy,      10, 6, hair);        /* cap */
+    r4k_rect(c, ox + 1, sy + 5,  12, 6, skin);        /* face */
+    r4k_rect(c, ox + 3, sy + 5,   8, 2, hair);        /* brow shadow */
+    r4k_px(c, ox + 4, sy + 8, dark);
+    r4k_px(c, ox + 9, sy + 8, dark);
+    r4k_rect(c, ox,     sy + 11, 14, 8, shirt);       /* broad body */
+    r4k_rect(c, ox + 1, sy + 11,  3, 8, skin);        /* arms */
+    r4k_rect(c, ox + 10, sy + 11, 3, 8, skin);
+    r4k_rect(c, ox + 3, sy + 13,  8, 5, pants);       /* overalls */
     if (!g_pl.on_ground) {
-        r4k_rect(c, sx + 1, ly, 5, 3, pants);
-        r4k_rect(c, sx + 7, ly, 4, 3, pants);
+        r4k_rect(c, ox + 1, sy + 19, 6, 5, pants);
+        r4k_rect(c, ox + 8, sy + 19, 6, 5, pants);
     } else if (ph) {
-        r4k_rect(c, sx + 1, ly, 4, 3, pants);
-        r4k_rect(c, sx + 8, ly, 4, 3, pants);
+        r4k_rect(c, ox + 2, sy + 19, 5, 5, pants);
+        r4k_rect(c, ox + 9, sy + 19, 5, 5, pants);
     } else {
-        r4k_rect(c, sx + 3, ly, 3, 3, pants);
-        r4k_rect(c, sx + 7, ly, 3, 3, pants);
+        r4k_rect(c, ox + 4, sy + 19, 4, 5, pants);
+        r4k_rect(c, ox + 9, sy + 19, 4, 5, pants);
     }
 }
 
@@ -778,7 +950,9 @@ static void runner_draw(R4KCanvas *c)
                 }
                 continue;
             }
+            if (t == T_PIPE) { draw_pipe(c, tx, ty, sx, ty * TILE); continue; }
             draw_tile(c, t, sx, ty * TILE + (int)bump_offset(tx, ty));
+            continue;
         }
     }
 
@@ -798,7 +972,20 @@ static void runner_draw(R4KCanvas *c)
 
     /* the player flashes briefly after shrinking rather than dying */
     bool flash = (g_invuln > 0.0f) && ((((int)(g_invuln * 14.0f)) & 1) != 0);
-    if (!g_dead && !flash) draw_player(c, (int)(g_pl.x - g_cam), (int)g_pl.y);
+    int sink = pipe_sink();
+    if (!g_dead && !flash) {
+        draw_player(c, (int)(g_pl.x - g_cam), (int)g_pl.y + sink);
+    }
+
+    /* redraw the pipe lip over the sprite so it reads as sliding into the
+     * pipe instead of standing in front of it */
+    if (g_pipe_dir != 0 && g_pipe_draw >= 0 && g_pipe_draw < g_npipe) {
+        int pxx = g_pipe[g_pipe_draw].x, ptt = g_pipe[g_pipe_draw].top;
+        for (int k = 0; k < 2; k++) {
+            int sx2 = (int)((pxx + k) * TILE - g_cam);
+            if (sx2 > -TILE && sx2 < R4K_CANVAS_W) draw_pipe(c, pxx + k, ptt, sx2, ptt * TILE);
+        }
+    }
 
     /* HUD bar */
     r4k_rect(c, 0, 0, R4K_CANVAS_W, 12, R4K_RGBA(0x0A,0x0C,0x13,0xC0));
@@ -853,12 +1040,12 @@ static int count_tiles(int t)
 
 static void runner_debug(char *out, size_t n)
 {
-    snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d p=%d big=%d shroom=%d sw=%.1f,%.1f brick=%d q=%d used=%d",
+    snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d p=%d big=%d shroom=%d sw=%.1f,%.1f brick=%d q=%d used=%d pipes=%d pipe=%d/%d",
              g_pl.x, g_pl.y, g_cam, P_SCORE, g_coins, P_LIVES,
              (int)g_won, (int)g_dead, g_turn + 1, (int)g_pl.big, (int)g_pw.alive,
              g_pw.x, g_pw.y,
              count_tiles(T_BRICK), count_tiles(T_QUESTION) + count_tiles(T_QMUSH),
-             count_tiles(T_USED));
+             count_tiles(T_USED), g_npipe, g_pipe_dir, pipe_stand_on());
 }
 
 const R4KGame GAME_RUNNER = {
