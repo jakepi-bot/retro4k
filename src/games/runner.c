@@ -177,7 +177,7 @@ static const LevelSpec LEVELS[] = {
     {   /* 2 — pipes everywhere, and the gaps get wider */
         "PIPELINE",
         .gaps = { {30,32}, {62,64}, {88,91}, {112,113} }, .ngaps = 4,
-        .q  = { {18,9,1}, {44,9,0}, {70,9,1}, {98,9,0}, {124,9,0} }, .nq = 5,
+        .q  = { {18,9,1}, {44,9,0}, {72,9,1}, {98,9,0}, {124,9,0} }, .nq = 5,
         .b  = { {24,28,9}, {52,58,9}, {76,82,9}, {116,120,9} }, .nb = 4,
         /* The pipe must not sit immediately before a pit: clearing it lands you
          * in the pit. It was at 60, with the gap at 62-64. */
@@ -211,7 +211,7 @@ static const LevelSpec LEVELS[] = {
     {   /* 5 - a pipeline gauntlet */
         "PIPELINE II",
         .gaps = { {30,32}, {62,64}, {88,91}, {112,113} }, .ngaps = 4,
-        .q  = { {18,9,1}, {44,9,0}, {70,9,1}, {98,9,0}, {124,9,0} }, .nq = 5,
+        .q  = { {18,9,1}, {44,9,0}, {72,9,1}, {98,9,0}, {124,9,0} }, .nq = 5,
         .b  = { {24,28,9}, {52,58,9}, {76,82,9}, {116,120,9} }, .nb = 4,
         .p  = { {14,3,3}, {38,2,-1}, {68,2,-1}, {94,2,-1}, {128,2,-1} }, .np = 5,
         .c  = { {31,10},{32,10},{44,8},{62,10},{63,10},{64,10},{70,8},{88,10},{89,10},
@@ -1239,31 +1239,35 @@ static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
 {
     switch (t) {
     case T_GROUND:
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x7A,0x4A,0x28));
-        r4k_rect(c, sx, sy, TILE, 3, R4K_RGB(0x5A,0x8C,0x3E));
-        r4k_hline(c, sx, sy + TILE - 1, TILE, R4K_RGB(0x4A,0x2C,0x18));
-        r4k_px(c, sx + 4, sy + 8,  R4K_RGB(0x64,0x3A,0x1E));
-        r4k_px(c, sx + 11, sy + 11, R4K_RGB(0x64,0x3A,0x1E));
+        /* Shaded dirt with a living grass crown: 4px of green so power-ups
+         * or coins do not seem to sink into the edge. */
+        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x52,0x33,0x1C));
+        r4k_rect(c, sx, sy, TILE, 4, R4K_RGB(0x5A,0x8C,0x3E));
+        r4k_hline(c, sx, sy + TILE - 1, TILE, R4K_RGB(0x29,0x16,0x0D));
+        r4k_px(c, sx + 4, sy + 8,  R4K_RGB(0x78,0x49,0x24));
+        r4k_px(c, sx + 11, sy + 11, R4K_RGB(0x78,0x49,0x24));
         break;
     case T_BRICK:
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0xC0,0x5A,0x30));
-        r4k_hline(c, sx, sy, TILE, R4K_RGB(0xE0,0x82,0x50));
-        r4k_hline(c, sx, sy + 7, TILE, R4K_RGB(0x7A,0x32,0x18));
-        r4k_hline(c, sx, sy + TILE - 1, TILE, R4K_RGB(0x7A,0x32,0x18));
-        r4k_vline(c, sx + 7, sy, 7, R4K_RGB(0x7A,0x32,0x18));
-        r4k_vline(c, sx + 3, sy + 8, 7, R4K_RGB(0x7A,0x32,0x18));
-        r4k_vline(c, sx + 11, sy + 8, 7, R4K_RGB(0x7A,0x32,0x18));
+        /* Fired tile with mortar seams, a highlight crown and a beveled edge */
+        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0xA0,0x3E,0x23));
+        r4k_rect(c, sx, sy, TILE, 3, R4K_RGB(0xF1,0x84,0x56));
+        r4k_rect(c, sx, sy + 3, TILE, 1, R4K_RGB(0x73,0x29,0x14));
+        r4k_rect(c, sx, sy + 8, TILE, 2, R4K_RGB(0x5A,0x22,0x10));
+        r4k_rect(c, sx, sy + TILE - 2, TILE, 2, R4K_RGB(0x5A,0x22,0x10));
+        r4k_vline(c, sx + 7, sy, 8, R4K_RGB(0x5A,0x22,0x10));
+        r4k_vline(c, sx + 3, sy + 8, 8, R4K_RGB(0x5A,0x22,0x10));
+        r4k_vline(c, sx + 11, sy + 8, 8, R4K_RGB(0x5A,0x22,0x10));
         break;
     case T_QUESTION:
     case T_QMUSH: {
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0xEC,0xC4,0x48));
+        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0xEF,0xC5,0x47));
         r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x8A,0x6E,0x20));
         r4k_text(c, sx + 5, sy + 4, "?", R4K_RGB(0x18,0x18,0x18), 1);
         break;
     }
     case T_USED:
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x4E,0x3A,0x24));
-        r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x2E,0x26,0x14));
+        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x42,0x32,0x1F));
+        r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x1E,0x1A,0x12));
         break;
     case T_COIN: {
         int cx = sx + TILE / 2, cy = sy + TILE / 2;
