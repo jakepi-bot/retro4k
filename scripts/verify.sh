@@ -40,6 +40,26 @@ for g in drop capsule runner; do
   printf "  %-8s %s\n" "$g" "$(hash_of "$TMP/$g.ppm")"
 done
 
+echo "== the music engine produces sound =="
+"$BIN" --audio-selftest || fail "the music sequencer produced silence"
+echo
+
+echo "== launch screen labels fit their tiles =="
+"$BIN" --selfcheck >/dev/null || fail "a launch-screen label overflows its container"
+echo "  all labels fit"
+"$BIN" --frames 1 --shot "$TMP/launcher.ppm" >/dev/null 2>&1
+python3 tools/inspect.py layout "$TMP/launcher.ppm" >/dev/null \
+  || fail "launch-screen text bleeds into the gutters"
+echo "  rendered layout is clean"
+
+echo "== one- and two-player modes both work =="
+for g in drop capsule runner; do
+  "$BIN" --game "$g" --players 1 --seed 5 --frames 300 --shot "$TMP/$g.1p.ppm" --shot-at 299 >/dev/null 2>&1
+  "$BIN" --game "$g" --players 2 --seed 5 --frames 300 --shot "$TMP/$g.2p.ppm" --shot-at 299 >/dev/null 2>&1
+  cmp -s "$TMP/$g.1p.ppm" "$TMP/$g.2p.ppm" && fail "$g renders identically in 1P and 2P"
+  echo "  $g differs between 1P and 2P"
+done
+
 # Note: capture the output first, then grep it. Piping straight into `grep -q`
 # lets grep exit on the first match, which SIGPIPEs the game and — under
 # pipefail — fails the whole pipeline even though the check succeeded.

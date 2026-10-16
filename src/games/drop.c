@@ -23,6 +23,7 @@ typedef struct {
 } Player;
 
 static Player g_p[2];
+static bool   g_two;      /* set from the launch screen's player count */
 
 static const int SHAPES[7][4][4] = {
     { {0,0,0,0}, {1,1,1,1}, {0,0,0,0}, {0,0,0,0} },  /* I */
@@ -296,6 +297,8 @@ static void draw_next(R4KCanvas *c, int type, int x, int y, const char *label)
 static void drop_init(void)
 {
     r4k_srand(r4k_seed() ^ 0x5f3a);
+    g_two = (r4k_players() == 2);
+    r4k_music_play(&TUNE_DROP);
     for (int i = 0; i < 2; i++) {
         Player *p = &g_p[i];
         memset(p, 0, sizeof *p);
@@ -308,46 +311,86 @@ static void drop_init(void)
 
 static void drop_update(const R4KPad *pads, int npads, float dt)
 {
+    (void)npads;
     bool demo = r4k_demo();
+    bool any_over = g_p[0].over || (g_two && g_p[1].over);
+
+    if (any_over && !demo) {
+        if (pads[0].pressed[R4K_A]) drop_init();
+        return;
+    }
+
+    /* Player 2 reads pads[1] unconditionally. It used to fall back to pads[0]
+     * when no second controller was attached, so one keyboard drove both
+     * wells. Which players are playing is r4k_players(), not npads. */
     update_player(&g_p[0], &pads[0], dt, demo);
-    update_player(&g_p[1], &pads[npads > 1 ? 1 : 0], dt, demo);
+    if (g_two) update_player(&g_p[1], &pads[1], dt, demo);
 }
 
 static void drop_draw(R4KCanvas *c)
 {
     r4k_gradient(c, R4K_RGB(0x14,0x19,0x26), R4K_RGB(0x07,0x09,0x10));
-
-    draw_board(c, &g_p[0], 16, "PLAYER 1");
-    draw_board(c, &g_p[1], 224, "PLAYER 2");
-
-    /* centre column */
-    r4k_text_center(c, 160, 20, "DROP ZONE", R4K_RGB(0xEC,0xC4,0x48), 2);
-
-    draw_next(c, g_p[0].next, 118, 60, "NEXT");
-    draw_next(c, g_p[1].next, 186, 60, "NEXT");
-
     char buf[64];
-    snprintf(buf, sizeof buf, "%d", g_p[0].score);
-    r4k_text_center(c, 56, BOARD_Y + BH * CELL + 6, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
-    snprintf(buf, sizeof buf, "%d", g_p[1].score);
-    r4k_text_center(c, 264, BOARD_Y + BH * CELL + 6, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
 
-    snprintf(buf, sizeof buf, "LV %d", g_p[0].level);
-    r4k_text_center(c, 56, BOARD_Y + BH * CELL + 18, buf, R4K_RGB(0x6C,0x77,0x8C), 1);
-    snprintf(buf, sizeof buf, "LV %d", g_p[1].level);
-    r4k_text_center(c, 264, BOARD_Y + BH * CELL + 18, buf, R4K_RGB(0x6C,0x77,0x8C), 1);
+    if (!g_two) {
+        const int ox = (R4K_CANVAS_W - BW * CELL) / 2;
+        r4k_text_center(c, 160, 14, "DROP ZONE", R4K_RGB(0xEC,0xC4,0x48), 2);
+        draw_board(c, &g_p[0], ox, "PLAYER 1");
 
-    r4k_text_center(c, 160, 140, "CLEAR LINES", R4K_RGB(0x6C,0x77,0x8C), 1);
-    r4k_text_center(c, 160, 152, "DO NOT TOP OUT", R4K_RGB(0x6C,0x77,0x8C), 1);
-    r4k_text_center(c, 160, 172, "P1 ARROWS + X Z", R4K_RGB(0x4A,0x9E,0xE2), 1);
-    r4k_text_center(c, 160, 184, "P2 IJKL + N M", R4K_RGB(0x5C,0xC9,0x6E), 1);
+        r4k_text(c, 14, 62, "SCORE", R4K_RGB(0x6C,0x77,0x8C), 1);
+        snprintf(buf, sizeof buf, "%d", g_p[0].score);
+        r4k_text(c, 14, 74, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
 
-    if (g_p[0].over || g_p[1].over) {
-        r4k_rect(c, 100, 108, 120, 22, R4K_RGB(0x10,0x14,0x1C));
-        r4k_frame(c, 100, 108, 120, 22, R4K_RGB(0xE2,0x3E,0x32));
-        r4k_text_center(c, 160, 116, g_p[0].over && g_p[1].over ? "DRAW - BOTH OUT"
-                              : (g_p[0].over ? "PLAYER 2 WINS" : "PLAYER 1 WINS"),
-                        R4K_RGB(0xEC,0xC4,0x48), 1);
+        r4k_text(c, 14, 94, "LINES", R4K_RGB(0x6C,0x77,0x8C), 1);
+        snprintf(buf, sizeof buf, "%d", g_p[0].lines);
+        r4k_text(c, 14, 106, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
+
+        r4k_text(c, 14, 126, "LEVEL", R4K_RGB(0x6C,0x77,0x8C), 1);
+        snprintf(buf, sizeof buf, "%d", g_p[0].level);
+        r4k_text(c, 14, 138, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
+
+        draw_next(c, g_p[0].next, 238, 62, "NEXT");
+        r4k_text(c, 212, 130, "ARROWS", R4K_RGB(0x4A,0x9E,0xE2), 1);
+        r4k_text(c, 212, 142, "X Z ROTATE", R4K_RGB(0x6C,0x77,0x8C), 1);
+        r4k_text(c, 212, 154, "DOWN DROP", R4K_RGB(0x6C,0x77,0x8C), 1);
+        r4k_text(c, 212, 174, "START", R4K_RGB(0xEC,0xC4,0x48), 1);
+        r4k_text(c, 212, 186, "OPTIONS", R4K_RGB(0x6C,0x77,0x8C), 1);
+    } else {
+        draw_board(c, &g_p[0], 16, "PLAYER 1");
+        draw_board(c, &g_p[1], 224, "PLAYER 2");
+
+        r4k_text_center(c, 160, 18, "DROP ZONE", R4K_RGB(0xEC,0xC4,0x48), 2);
+
+        draw_next(c, g_p[0].next, 118, 60, "NEXT");
+        draw_next(c, g_p[1].next, 186, 60, "NEXT");
+
+        snprintf(buf, sizeof buf, "%d", g_p[0].score);
+        r4k_text_center(c, 56, BOARD_Y + BH * CELL + 6, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
+        snprintf(buf, sizeof buf, "%d", g_p[1].score);
+        r4k_text_center(c, 264, BOARD_Y + BH * CELL + 6, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
+
+        snprintf(buf, sizeof buf, "LV %d", g_p[0].level);
+        r4k_text_center(c, 56, BOARD_Y + BH * CELL + 18, buf, R4K_RGB(0x6C,0x77,0x8C), 1);
+        snprintf(buf, sizeof buf, "LV %d", g_p[1].level);
+        r4k_text_center(c, 264, BOARD_Y + BH * CELL + 18, buf, R4K_RGB(0x6C,0x77,0x8C), 1);
+
+        r4k_text_center(c, 160, 150, "P1 ARROWS + X Z", R4K_RGB(0x4A,0x9E,0xE2), 1);
+        r4k_text_center(c, 160, 162, "P2 IJKL + N M", R4K_RGB(0x5C,0xC9,0x6E), 1);
+        r4k_text_center(c, 160, 180, "START FOR OPTIONS", R4K_RGB(0x6C,0x77,0x8C), 1);
+    }
+
+    bool any_over = g_p[0].over || (g_two && g_p[1].over);
+    if (any_over) {
+        const char *msg;
+        if (!g_two)                          msg = "GAME OVER";
+        else if (g_p[0].over && g_p[1].over) msg = "DRAW - BOTH OUT";
+        else                                 msg = g_p[0].over ? "PLAYER 2 WINS" : "PLAYER 1 WINS";
+        int w = r4k_text_w(msg, 1) + 22;
+        int x = (R4K_CANVAS_W - w) / 2;
+        r4k_rect(c, x, 106, w, 24, R4K_RGB(0x10,0x14,0x1C));
+        r4k_frame(c, x, 106, w, 24, R4K_RGB(0xE2,0x3E,0x32));
+        r4k_text_center(c, 160, 112, msg, R4K_RGB(0xEC,0xC4,0x48), 1);
+        r4k_text_center(c, 160, 122, "PRESS A TO PLAY AGAIN", R4K_RGB(0x6C,0x77,0x8C), 1);
     }
 }
 
@@ -364,7 +407,8 @@ const R4KGame GAME_DROP = {
     .id       = "drop",
     .title    = "DROP ZONE",
     .subtitle = "FALLING BLOCKS",
-    .hint     = "TWO PLAYERS AT ONCE - CLEAR LINES, DO NOT TOP OUT",
+    .hint     = "CLEAR LINES BEFORE THE WELL FILLS UP",
+    .max_players = 2,
     .init     = drop_init,
     .update   = drop_update,
     .draw     = drop_draw,

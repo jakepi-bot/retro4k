@@ -83,6 +83,38 @@ def count_colors(path, wanted):
     return counts
 
 
+def layout_check(path):
+    """Verify the launch screen's labels stay inside their tiles.
+
+    The gutters between tiles must contain no text. Background stars are
+    excluded (they are r==g with b==r+20). Returns the number of stray pixels.
+    """
+    w, h, px = read_ppm(path)
+
+    def ink(x0, x1, y0, y1):
+        c = 0
+        for y in range(y0, y1 + 1):
+            for x in range(x0, x1 + 1):
+                o = (y * w + x) * 3
+                r, g, b = px[o], px[o + 1], px[o + 2]
+                if r == g and b == r + 20:
+                    continue          # a background star
+                if r + g + b > 240:
+                    c += 1
+        return c
+
+    bad = 0
+    for g0, g1 in ((109, 113), (207, 211)):
+        n = ink(g0, g1, 46, 156)
+        print(f"  gutter {g0}-{g1}: {n} px  {'OVERFLOW' if n else 'clean'}")
+        bad += n
+    for x0, x1, label in ((0, 3, "left"), (316, 319, "right")):
+        n = ink(x0, x1, 0, h - 1)
+        print(f"  {label} margin: {n} px  {'OVERFLOW' if n else 'clean'}")
+        bad += n
+    return bad
+
+
 def main():
     if len(sys.argv) < 3:
         raise SystemExit(__doc__)
@@ -97,6 +129,8 @@ def main():
     elif cmd == "stats":
         w, h, n = stats(sys.argv[2])
         print(f"{w}x{h}, {n} distinct colours")
+    elif cmd == "layout":
+        sys.exit(1 if layout_check(sys.argv[2]) else 0)
     elif cmd == "colors":
         spec = sys.argv[3:]
         wanted = [a.split(":")[0].lower().lstrip("#") for a in spec]

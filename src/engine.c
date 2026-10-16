@@ -16,9 +16,17 @@ void r4k_audio_shutdown(void);
 
 static unsigned g_seed = 0;
 static bool     g_demo = false;
+static int      g_players = 1;
+static bool     g_scanlines = true;
+static bool     g_fullscreen = false;
 
 unsigned r4k_seed(void) { return g_seed ? g_seed : 1u; }
 bool     r4k_demo(void) { return g_demo; }
+int      r4k_players(void) { return g_players; }
+void     r4k_set_players(int n) { g_players = (n >= 2) ? 2 : 1; }
+bool     r4k_scanlines(void) { return g_scanlines; }
+void     r4k_set_scanlines(bool on) { g_scanlines = on; }
+bool     r4k_fullscreen(void) { return g_fullscreen; }
 
 /* xorshift32 — small, fast, and identical on every platform. */
 static uint32_t g_rng = 0x1234567u;
@@ -62,6 +70,7 @@ typedef struct {
     int   shot_at;
     int   limit;
     int   debug_every;
+    bool  audio_selftest;
     int   frames;
     int   start_game;   /* index or -1 */
     ScriptStep script[MAX_SCRIPT];
@@ -75,6 +84,12 @@ static SDL_GameController *g_pad[R4K_MAX_PADS];
 static bool g_prev[R4K_MAX_PADS][R4K_BTN_COUNT];
 static R4KCanvas g_canvas;
 static uint32_t g_buf[R4K_CANVAS_W * R4K_CANVAS_H];
+
+void r4k_set_fullscreen(bool on)
+{
+    g_fullscreen = on;
+    if (g_win) SDL_SetWindowFullscreen(g_win, on ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+}
 
 /* ---------------------------------------------------------------- input */
 
@@ -173,9 +188,121 @@ static void gather_pads(App *app, R4KPad *pads, int *npads)
         }
     }
 
-    int n = 1;
-    if (g_pad[1]) n = 2;
-    *npads = n;
+    /* Both keyboard players always exist, so a game can read pads[1] for
+     * player 2 without a second controller being plugged in. Which players
+     * are actually playing comes from r4k_players(). */
+    *npads = R4K_MAX_PADS;
+}
+
+/* ------------------------------------------------------------ options menu */
+/* START opens this from a game, SELECT from the launch screen. It is the
+ * controller route to fullscreen, scanlines and volume, so nothing at all
+ * requires a keyboard. */
+enum {
+    M_RESUME = 0, M_SCANLINES, M_FULLSCREEN, M_MUSIC,
+    M_MUSIC_VOL, M_SFX_VOL, M_QUIT, M_COUNT
+};
+
+typedef struct {
+    bool  open;
+    int   sel;
+    float anim;
+} R4KMenu;
+
+static R4KMenu g_menu;
+static bool    g_quit_to_launcher;
+
+static const char *menu_label(int i)
+{
+    switch (i) {
+    case M_RESUME:     return "RESUME";
+    case M_SCANLINES:  return "SCANLINES";
+    case M_FULLSCREEN: return "FULLSCREEN";
+    case M_MUSIC:      return "MUSIC";
+    case M_MUSIC_VOL:  return "MUSIC VOL";
+    case M_SFX_VOL:    return "SOUND VOL";
+    case M_QUIT:       return "QUIT TO MENU";
+    }
+    return "";
+}
+
+static void menu_update(const R4KPad *p, float dt)
+{
+    g_menu.anim += dt;
+    if (p->pressed[R4K_UP]) {
+        g_menu.sel = (g_menu.sel + M_COUNT - 1) % M_COUNT;
+        r4k_sfx(620, 30, 30);
+    }
+    if (p->pressed[R4K_DOWN]) {
+        g_menu.sel = (g_menu.sel + 1) % M_COUNT;
+        r4k_sfx(620, 30, 30);
+    }
+
+    int d = 0;
+    if (p->pressed[R4K_LEFT])  d = -1;
+    if (p->pressed[R4K_RIGHT]) d = 1;
+    bool act = p->pressed[R4K_A];
+
+    switch (g_menu.sel) {
+    case M_RESUME:     if (act) g_menu.open = false; break;
+    case M_SCANLINES:  if (act) r4k_set_scanlines(!r4k_scanlines()); break;
+    case M_FULLSCREEN: if (act) r4k_set_fullscreen(!r4k_fullscreen()); break;
+    case M_MUSIC:      if (act) r4k_set_music_enabled(!r4k_music_enabled()); break;
+    case M_MUSIC_VOL:
+        if (d) r4k_set_music_volume(r4k_music_volume() + d * 5);
+        break;
+    case M_SFX_VOL:
+        if (d) { r4k_set_sfx_volume(r4k_sfx_volume() + d * 5); r4k_sfx(900, 50, 50); }
+        break;
+    case M_QUIT:
+        if (act) { g_menu.open = false; g_quit_to_launcher = true; }
+        break;
+    }
+    if (p->pressed[R4K_B]) { g_menu.open = false; r4k_sfx(380, 40, 30); }
+}
+
+static void menu_draw(R4KCanvas *c)
+{
+    /* dim whatever is behind it */
+    for (int i = 0; i < R4K_CANVAS_W * R4K_CANVAS_H; i++) {
+        uint32_t v = c->px[i];
+        c->px[i] = R4K_RGB(((v >> 16) & 0xFF) / 3, ((v >> 8) & 0xFF) / 3, (v & 0xFF) / 3);
+    }
+
+    const int w = 216;
+    const int h = M_COUNT * 16 + 22;
+    const int x = (R4K_CANVAS_W - w) / 2;
+    const int y = (R4K_CANVAS_H - h) / 2;
+
+    r4k_rect(c, x, y, w, h, R4K_RGB(0x12, 0x16, 0x20));
+    r4k_frame(c, x, y, w, h, R4K_RGB(0x4A, 0x9E, 0xE2));
+    r4k_frame(c, x + 1, y + 1, w - 2, h - 2, R4K_RGB(0x25, 0x2E, 0x42));
+    r4k_text_center(c, R4K_CANVAS_W / 2, y + 7, "OPTIONS", R4K_RGB(0xF2, 0xF6, 0xFF), 1);
+
+    for (int i = 0; i < M_COUNT; i++) {
+        int ry = y + 22 + i * 16;
+        bool sel = (i == g_menu.sel);
+        if (sel) r4k_rect(c, x + 5, ry - 4, w - 10, 14, R4K_RGB(0x25, 0x3A, 0x52));
+        r4k_text(c, x + 12, ry, menu_label(i),
+                 sel ? R4K_RGB(0xEC, 0xC4, 0x48) : R4K_RGB(0xB8, 0xC2, 0xD4), 1);
+
+        char buf[24];
+        const char *val = "";
+        switch (i) {
+        case M_SCANLINES:  val = r4k_scanlines()  ? "ON" : "OFF"; break;
+        case M_FULLSCREEN: val = r4k_fullscreen() ? "ON" : "OFF"; break;
+        case M_MUSIC:      val = r4k_music_enabled() ? "ON" : "OFF"; break;
+        case M_MUSIC_VOL:  snprintf(buf, sizeof buf, "%d%%", r4k_music_volume()); val = buf; break;
+        case M_SFX_VOL:    snprintf(buf, sizeof buf, "%d%%", r4k_sfx_volume());   val = buf; break;
+        }
+        if (*val) {
+            int vw = r4k_text_w(val, 1);
+            r4k_text(c, x + w - 14 - vw, ry, val,
+                     sel ? R4K_RGB(0xF2, 0xF6, 0xFF) : R4K_RGB(0x8A, 0x94, 0xA8), 1);
+        }
+    }
+    r4k_text_center(c, R4K_CANVAS_W / 2, y + h + 7,
+                    "DPAD MOVE   A CHANGE   B CLOSE", R4K_RGB(0x6C, 0x77, 0x8C), 1);
 }
 
 /* ----------------------------------------------------------- presentation */
@@ -215,7 +342,7 @@ static void present(App *app)
     SDL_RenderClear(g_ren);
     SDL_RenderCopy(g_ren, g_tex, NULL, &dst);
 
-    if (app->scanlines && scale >= 2) {
+    if (g_scanlines && scale >= 2) {
         SDL_SetRenderDrawColor(g_ren, 0, 0, 0, 90);
         for (int y = dst.y; y < dst.y + dst.h; y += scale)
             SDL_RenderDrawLine(g_ren, dst.x, y, dst.x + dst.w - 1, y);
@@ -281,11 +408,18 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc)  g_seed = (unsigned)strtoul(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--debug") && i + 1 < argc) app.debug_every = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--demo"))                   g_demo = true;
-        else if (!strcmp(argv[i], "--no-scanlines"))            app.scanlines = false;
+        else if (!strcmp(argv[i], "--players") && i + 1 < argc) r4k_set_players(atoi(argv[++i]));
+        else if (!strcmp(argv[i], "--no-scanlines"))            g_scanlines = false;
         else if (!strcmp(argv[i], "--game") && i + 1 < argc) {
             const char *id = argv[++i];
             for (int g = 0; g < ngames; g++)
                 if (!strcmp(games[g]->id, id)) app.start_game = g;
+        } else if (!strcmp(argv[i], "--audio-selftest")) {
+            app.audio_selftest = true;
+        } else if (!strcmp(argv[i], "--selfcheck")) {
+            int bad = r4k_launcher_selfcheck(games, ngames);
+            printf("selfcheck: %s\n", bad ? "FAILED" : "ok");
+            return bad ? 1 : 0;
         } else if (!strcmp(argv[i], "--list-games")) {
             for (int g = 0; g < ngames; g++)
                 printf("%s\t%s\n", games[g]->id, games[g]->title);
@@ -309,6 +443,14 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) {
         fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
+    }
+
+    if (app.audio_selftest) {
+        char msg[160];
+        int rc = r4k_audio_selftest(msg, sizeof msg);
+        printf("audio: %s -> %s\n", msg, rc ? "SILENT (fail)" : "ok");
+        SDL_Quit();
+        return rc;
     }
     if (!app.headless) r4k_audio_init();
     open_controllers();
@@ -337,6 +479,7 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
     g_canvas.px = g_buf;
 
     r4k_launcher_init(&app.lc);
+    r4k_music_play(&TUNE_MENU);
     if (app.start_game >= 0) {
         app.current = app.start_game;
         if (games[app.current]->init) games[app.current]->init();
@@ -386,10 +529,43 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
         if (dt > 0.1f) dt = 0.1f;
 
         R4KPad pads[R4K_MAX_PADS];
-        int npads = 1;
+        int npads = R4K_MAX_PADS;
         gather_pads(&app, pads, &npads);
 
-        if (app.current < 0) {
+        /* The engine owns START (SELECT on the launch screen): it opens the
+         * options menu. Games never see START, so they cannot fight it. */
+        bool menu_key = (app.current >= 0) ? pads[0].pressed[R4K_START]
+                                           : pads[0].pressed[R4K_SELECT];
+        if (menu_key && !g_menu.open) {
+            g_menu.open = true;
+            g_menu.sel = M_RESUME;
+            r4k_sfx(760, 50, 40);
+        }
+
+        R4KPad gamepads[R4K_MAX_PADS];
+        memcpy(gamepads, pads, sizeof gamepads);
+        for (int i = 0; i < R4K_MAX_PADS; i++) {
+            gamepads[i].held[R4K_START] = false;
+            gamepads[i].pressed[R4K_START] = false;
+        }
+
+        if (g_menu.open) {
+            menu_update(&pads[0], dt);
+            if (g_quit_to_launcher) {
+                g_quit_to_launcher = false;
+                if (app.current >= 0) {
+                    if (games[app.current]->shutdown) games[app.current]->shutdown();
+                    app.current = -1;
+                    r4k_launcher_init(&app.lc);
+                    SDL_SetWindowTitle(g_win, "Retro 4K");
+                    r4k_music_play(&TUNE_MENU);
+                }
+            }
+            /* draw the frozen scene, then the menu on top */
+            if (app.current < 0) r4k_launcher_draw(&app.lc, &g_canvas, app.games, app.ngames);
+            else if (games[app.current]->draw) games[app.current]->draw(&g_canvas);
+            menu_draw(&g_canvas);
+        } else if (app.current < 0) {
             int launch = -1;
             r4k_launcher_update(&app.lc, pads, npads, dt, &launch);
             if (launch >= 0 && launch < app.ngames) {
@@ -399,7 +575,7 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
             }
             r4k_launcher_draw(&app.lc, &g_canvas, app.games, app.ngames);
         } else {
-            if (games[app.current]->update) games[app.current]->update(pads, npads, dt);
+            if (games[app.current]->update) games[app.current]->update(gamepads, npads, dt);
             if (games[app.current]->draw)   games[app.current]->draw(&g_canvas);
         }
 

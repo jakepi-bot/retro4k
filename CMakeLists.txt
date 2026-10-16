@@ -18,6 +18,7 @@ set(R4K_SOURCES
   src/engine.c
   src/canvas.c
   src/audio.c
+  src/music.c
   src/launcher.c
   src/games/drop.c
   src/games/capsule.c

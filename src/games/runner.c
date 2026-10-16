@@ -38,10 +38,15 @@ static Player g_pl;
 static Enemy  g_en[MAX_ENEMY];
 static int    g_nen;
 static float  g_cam;
-static int    g_score, g_coins, g_lives;
+static int    g_score[2], g_coins, g_lives[2];
 static float  g_time_left;
 static bool   g_won, g_dead;
 static float  g_dead_timer;
+static bool   g_two;      /* two players, taking turns   */
+static int    g_turn;     /* whose turn it is            */
+
+#define P_SCORE (g_score[g_turn])
+#define P_LIVES (g_lives[g_turn])
 
 /* ------------------------------------------------------------- the level */
 
@@ -149,7 +154,13 @@ static void reset_player(bool full)
     g_pl.coyote = g_pl.jump_buffer = 0.0f;
     g_pl.anim = 0.0f;
     g_cam = 0.0f;
-    if (full) { g_lives = 3; g_score = 0; g_coins = 0; g_time_left = 300.0f; }
+    if (full) {
+        g_lives[0] = g_lives[1] = 3;
+        g_score[0] = g_score[1] = 0;
+        g_coins = 0;
+        g_time_left = 300.0f;
+        g_turn = 0;
+    }
     g_dead = false;
     g_dead_timer = 0.0f;
 }
@@ -157,6 +168,9 @@ static void reset_player(bool full)
 static void runner_init(void)
 {
     r4k_srand(r4k_seed() ^ 0x7ab3);
+    g_two = (r4k_players() == 2);
+    g_turn = 0;
+    r4k_music_play(&TUNE_RUNNER);
     build_level();
     reset_player(true);
     g_won = false;
@@ -167,7 +181,7 @@ static void kill_player(void)
     if (g_dead || g_won) return;
     g_dead = true;
     g_dead_timer = 0.0f;
-    g_lives--;
+    P_LIVES--;
     r4k_sfx(220, 260, 45);
 }
 
@@ -182,7 +196,7 @@ static void touch_tile_effects(void)
             if (g_tile[ty][tx] == T_COIN) {
                 g_tile[ty][tx] = T_EMPTY;
                 g_coins++;
-                g_score += 200;
+                P_SCORE += 200;
                 r4k_sfx(1180, 55, 40);
             } else if (g_tile[ty][tx] == T_FLAG) {
                 g_won = true;
@@ -260,7 +274,7 @@ static void update_player(float dt, const R4KPad *p)
                 if (tx >= 0 && tx < LW && ty >= 0 && ty < LH && g_tile[ty][tx] == T_QUESTION) {
                     g_tile[ty][tx] = T_USED;
                     g_coins++;
-                    g_score += 200;
+                    P_SCORE += 200;
                     r4k_sfx(1046, 70, 45);
                 }
             }
@@ -317,7 +331,7 @@ static void update_enemies(float dt)
                 e->alive = false;
                 e->squash = 0.25f;
                 g_pl.vy = -330.0f;
-                g_score += 100;
+                P_SCORE += 100;
                 r4k_sfx(300, 80, 45);
             } else {
                 kill_player();
@@ -348,6 +362,28 @@ static void ai_input(R4KPad *p)
     }
 }
 
+/* Two players take turns: losing a life hands the controller over on a fresh
+ * level, the way the arcade cabinets this follows did it. */
+static void next_turn(void)
+{
+    if (!g_two) {
+        if (P_LIVES <= 0) runner_init();
+        else              reset_player(false);
+        return;
+    }
+    int other = 1 - g_turn;
+    if (g_lives[other] > 0) {
+        g_turn = other;
+        build_level();
+        reset_player(false);
+        g_time_left = 300.0f;
+    } else if (P_LIVES > 0) {
+        reset_player(false);
+    } else {
+        runner_init();
+    }
+}
+
 static void runner_update(const R4KPad *pads, int npads, float dt)
 {
     (void)npads;
@@ -363,10 +399,7 @@ static void runner_update(const R4KPad *pads, int npads, float dt)
     }
     if (g_dead) {
         g_dead_timer += dt;
-        if (g_dead_timer > 1.1f) {
-            if (g_lives <= 0) { runner_init(); return; }
-            reset_player(false);
-        }
+        if (g_dead_timer > 1.1f) next_turn();
         return;
     }
 
@@ -522,24 +555,39 @@ static void runner_draw(R4KCanvas *c)
     /* HUD bar */
     r4k_rect(c, 0, 0, R4K_CANVAS_W, 12, R4K_RGBA(0x0A,0x0C,0x13,0xC0));
     char buf[64];
-    snprintf(buf, sizeof buf, "SCORE %d", g_score);
+    snprintf(buf, sizeof buf, "P%d  SCORE %d", g_turn + 1, P_SCORE);
     r4k_text(c, 6, 3, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
     snprintf(buf, sizeof buf, "COIN %d", g_coins);
-    r4k_text(c, 108, 3, buf, R4K_RGB(0xEC,0xC4,0x48), 1);
-    snprintf(buf, sizeof buf, "LIVES %d", g_lives);
+    r4k_text(c, 116, 3, buf, R4K_RGB(0xEC,0xC4,0x48), 1);
+    snprintf(buf, sizeof buf, "LIVES %d", P_LIVES);
     r4k_text(c, 190, 3, buf, R4K_RGB(0x5C,0xC9,0x6E), 1);
     snprintf(buf, sizeof buf, "TIME %d", (int)g_time_left);
     r4k_text(c, 264, 3, buf, R4K_RGB(0x4A,0x9E,0xE2), 1);
 
+    if (g_two) {
+        /* two players take turns, so show whose turn it is and how each is doing */
+        r4k_rect(c, 0, 12, R4K_CANVAS_W, 13, R4K_RGBA(0x0A,0x0C,0x13,0xB0));
+        snprintf(buf, sizeof buf, "P1  LIVES %d", g_lives[0]);
+        r4k_text(c, 8, 15, buf,
+                 g_turn == 0 ? R4K_RGB(0xEC,0xC4,0x48) : R4K_RGB(0x6C,0x77,0x8C), 1);
+        snprintf(buf, sizeof buf, "P2  LIVES %d", g_lives[1]);
+        r4k_text(c, 196, 15, buf,
+                 g_turn == 1 ? R4K_RGB(0xEC,0xC4,0x48) : R4K_RGB(0x6C,0x77,0x8C), 1);
+        r4k_text_center(c, 160, 15, g_turn == 0 ? "P1 UP" : "P2 UP",
+                        R4K_RGB(0xF2,0xF6,0xFF), 1);
+    }
+
     if (g_won) {
         r4k_rect(c, 84, 100, 152, 34, R4K_RGBA(0x0A,0x0C,0x13,0xE0));
         r4k_frame(c, 84, 100, 152, 34, R4K_RGB(0x5C,0xC9,0x6E));
-        r4k_text_center(c, 160, 108, "COURSE CLEAR", R4K_RGB(0x5C,0xC9,0x6E), 1);
-        snprintf(buf, sizeof buf, "SCORE %d", g_score);
+        r4k_text_center(c, 160, 108, g_two ? "PLAYER 1 CLEARS IT" : "COURSE CLEAR",
+                        R4K_RGB(0x5C,0xC9,0x6E), 1);
+        snprintf(buf, sizeof buf, "SCORE %d", P_SCORE);
         r4k_text_center(c, 160, 120, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
         r4k_text_center(c, 160, 128, "PRESS A TO PLAY AGAIN", R4K_RGB(0x6C,0x77,0x8C), 1);
-    } else if (g_lives <= 0 && g_dead) {
-        r4k_text_center(c, 160, 112, "GAME OVER", R4K_RGB(0xE2,0x3E,0x32), 2);
+    } else if (P_LIVES <= 0 && g_dead) {
+        r4k_text_center(c, 160, 112, g_two ? "BOTH PLAYERS OUT" : "GAME OVER",
+                        R4K_RGB(0xE2,0x3E,0x32), 2);
     }
 }
 
@@ -547,15 +595,17 @@ static void runner_shutdown(void) { }
 
 static void runner_debug(char *out, size_t n)
 {
-    snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d",
-             g_pl.x, g_pl.y, g_cam, g_score, g_coins, g_lives, (int)g_won, (int)g_dead);
+    snprintf(out, n, "x=%.1f y=%.1f cam=%.1f sc=%d coins=%d lives=%d won=%d dead=%d p=%d",
+             g_pl.x, g_pl.y, g_cam, P_SCORE, g_coins, P_LIVES,
+             (int)g_won, (int)g_dead, g_turn + 1);
 }
 
 const R4KGame GAME_RUNNER = {
     .id       = "runner",
     .title    = "BRICK RUNNER",
-    .subtitle = "RUN, JUMP, STOMP",
+    .subtitle = "RUN AND JUMP",
     .hint     = "REACH THE FLAG AT THE FAR RIGHT",
+    .max_players = 2,
     .init     = runner_init,
     .update   = runner_update,
     .draw     = runner_draw,

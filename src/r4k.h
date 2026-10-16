@@ -34,6 +34,7 @@ typedef struct {
     const char *title;
     const char *subtitle;
     const char *hint;
+    int  max_players;    /* 1, or 2 for a game with a two-player mode */
     void (*init)(void);
     void (*update)(const R4KPad *pads, int npads, float dt);
     void (*draw)(R4KCanvas *c);
@@ -72,9 +73,50 @@ void r4k_sprite(R4KCanvas *c, const char *const *rows, int w, int h,
 void r4k_sfx(int freq_hz, int ms, int vol_pct);
 void r4k_jingle(const int *freqs, const int *durs, int n);
 
+/* --- music: a tiny sequencer running over the same synth ---------------- */
+typedef struct { uint8_t note; uint8_t len; } R4KStep;  /* note 0 = a rest */
+
+typedef struct {
+    const R4KStep *lead; int lead_len;
+    const R4KStep *bass; int bass_len;
+    int     step_ms;     /* one step lasts this many ms       */
+    uint8_t lead_duty;   /* pulse width %; 25 is the classic  */
+} R4KTune;
+
+void r4k_music_play(const R4KTune *t);
+void r4k_music_stop(void);
+void r4k_set_music_enabled(bool on);
+bool r4k_music_enabled(void);
+void r4k_set_music_volume(int pct);
+void r4k_set_sfx_volume(int pct);
+int  r4k_music_volume(void);
+int  r4k_sfx_volume(void);
+
+extern const R4KTune TUNE_MENU, TUNE_DROP, TUNE_CAPSULE, TUNE_RUNNER;
+
+/* Renders a second of music through the real audio callback and reports
+ * whether it produced sound. Returns 0 when audible. */
+int r4k_audio_selftest(char *out, size_t n);
+
+/* --- settings the in-game menu can change ------------------------------- */
+bool r4k_scanlines(void);
+void r4k_set_scanlines(bool on);
+bool r4k_fullscreen(void);
+void r4k_set_fullscreen(bool on);
+
+/* How many players the launch screen selected (1 or 2). Read in init(). */
+int  r4k_players(void);
+void r4k_set_players(int n);
+
+/* Checks every launch-screen label actually fits its container, so a text
+ * overflow is caught by a test instead of by the user. Returns the number of
+ * overflows and prints each one. */
+int r4k_launcher_selfcheck(const R4KGame **games, int ngames);
+
 /* --- launcher ---------------------------------------------------------- */
 typedef struct {
     int   selected;
+    int   focus;      /* 0 = the game row, 1 = the players row */
     float anim;
 } R4KLauncher;
 
