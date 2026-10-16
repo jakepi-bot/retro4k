@@ -87,8 +87,25 @@ void r4k_clear(R4KCanvas *c, uint32_t col)
 void r4k_px(R4KCanvas *c, int x, int y, uint32_t col)
 {
     if (x < 0 || y < 0 || x >= c->w || y >= c->h) return;
-    if ((col >> 24) == 0) return;
-    c->px[y * c->w + x] = col;
+    unsigned a = col >> 24;
+    if (a == 0) return;                  /* fully transparent — touch nothing   */
+    if (a == 255) {                      /* fully opaque — write through, no blend */
+        c->px[y * c->w + x] = col;
+        return;
+    }
+    /* A real alpha value: composite src over dst. The canvas has no per-pixel
+       alpha storage, so the result is stored as opaque RGB. This is what makes
+       a translucent HUD bar (or ghost sprite, or overlay) actually blend
+       instead of painting as a solid colour chip — the thing that made the
+       bars come out as flat dark-blue slabs even when drawn R4K_RGBA(..., 0xC0). */
+    uint32_t dst = c->px[y * c->w + x];
+    unsigned src_r = (col >> 16) & 0xFF, src_g = (col >> 8) & 0xFF, src_b = col & 0xFF;
+    unsigned dst_r = (dst >> 16) & 0xFF, dst_g = (dst >> 8) & 0xFF, dst_b = dst & 0xFF;
+    unsigned inv = 255 - a;
+    unsigned r = (src_r * a + dst_r * inv + 127) / 255;
+    unsigned g = (src_g * a + dst_g * inv + 127) / 255;
+    unsigned b = (src_b * a + dst_b * inv + 127) / 255;
+    c->px[y * c->w + x] = R4K_RGB(r, g, b);
 }
 
 void r4k_hline(R4KCanvas *c, int x, int y, int w, uint32_t col)

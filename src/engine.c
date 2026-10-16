@@ -47,7 +47,7 @@ uint32_t r4k_rand(void)
 
 int r4k_rand_below(int n) { return n > 0 ? (int)(r4k_rand() % (uint32_t)n) : 0; }
 
-#define MAX_SCRIPT 256
+#define MAX_SCRIPT 1024
 
 typedef struct {
     int  frame;
@@ -79,6 +79,7 @@ typedef struct {
     int   start_game;   /* index or -1 */
     ScriptStep script[MAX_SCRIPT];
     int   nscript;
+    bool  script_overflow;   /* a --script exceeded MAX_SCRIPT: loud failure, not silent truncation */
 } App;
 
 static SDL_Window   *g_win;
@@ -416,12 +417,27 @@ static int present_info(void)
 
 static void parse_script(App *app, const char *spec)
 {
-    /* "30:a,60:start,90:left" — frame:button, pad defaults to 0 */
-    char buf[512];
-    snprintf(buf, sizeof buf, "%s", spec);
+    /* The old implementation read the spec into a fixed 512-byte buffer and
+     * silently truncated anything beyond it, and silently dropped steps once
+     * MAX_SCRIPT filled up. Both made a long test script disappear without
+     * a sound — so a "passing" test may have been running with no inputs.
+     * Now: keep the whole string, and fail loudly on overflow. */
+    int len = (int)strlen(spec);
+    char *buf = malloc((size_t)len + 1);
+    if (!buf) {
+        fprintf(stderr, "retro4k: out of memory parsing --script\n");
+        app->script_overflow = true;
+        return;
+    }
+    memcpy(buf, spec, (size_t)len + 1);
     char *save = NULL;
     for (char *tok = strtok_r(buf, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
-        if (app->nscript >= MAX_SCRIPT) break;
+        if (app->nscript >= MAX_SCRIPT) {
+            fprintf(stderr, "retro4k: --script exceeds %d entries and was truncated; "
+                    "raise MAX_SCRIPT (currently %d)\n", MAX_SCRIPT, MAX_SCRIPT);
+            app->script_overflow = true;
+            break;
+        }
         int f0 = 0, f1 = 0, pad = 0;
         char name[32] = {0};
         if (sscanf(tok, "%d-%d:%31s", &f0, &f1, name) == 3) { /* held range */ }
@@ -444,6 +460,7 @@ static void parse_script(App *app, const char *spec)
             }
         }
     }
+    free(buf);
 }
 
 int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
@@ -517,6 +534,10 @@ int r4k_main(const R4KGame **games, int ngames, int argc, char **argv)
             return 0;
         }
     }
+
+    /* A --script that was silently truncated used to pretend the test
+     * passed without ever having exercised the game. Fail it now instead. */
+    if (app.script_overflow) return 2;
 
     app.headless = app.limit >= 0;
     if (app.headless && app.limit < 1) app.limit = 1;
