@@ -104,8 +104,10 @@ static float  g_dead_timer;
 static bool   g_two;      /* two players, taking turns   */
 static int    g_turn;     /* whose turn it is            */
 
-/* Palette selected per world band so the three worlds read differently. */
+/* Palette selected per world band. The three bands share no colors with each
+ * other (outlines excepted) so day / cavern / ember read at a glance. */
 static uint32_t g_pal_dirt, g_pal_grass, g_pal_brick, g_pal_bricklit;
+static uint32_t g_pal_pipe, g_pal_pipelt, g_pal_hill2;
 
 #define P_SCORE (g_score[g_turn])
 #define P_LIVES (g_lives[g_turn])
@@ -1267,8 +1269,8 @@ static void draw_pipe(R4KCanvas *c, int tx, int ty, int sx, int sy)
      * rim lip on the wrong sides, so the pipe read as a flat green block. */
     const bool is_left = (tx == 0) || (g_tile[ty][tx - 1] != T_PIPE);
 
-    uint32_t body = R4K_RGB(0x3E,0x9E,0x5C);
-    uint32_t lit  = R4K_RGB(0x8A,0xDC,0xA0);
+    uint32_t body = g_pal_pipe;
+    uint32_t lit  = g_pal_pipelt;
     uint32_t dk   = R4K_RGB(0x24,0x70,0x3E);
     uint32_t edge = R4K_RGB(0x12,0x3E,0x24);
 
@@ -1293,40 +1295,65 @@ static void draw_pipe(R4KCanvas *c, int tx, int ty, int sx, int sy)
     r4k_vline(c, rl, sy, rh, edge);
     r4k_vline(c, rl + rw - 1, sy, rh, edge);
     r4k_vline(c, sx + (is_left ? 0 : TILE - 1), sy + rh, TILE - rh, edge);
+    if (top && is_left)
+        r4k_rect(c, sx + 4, sy + rh, TILE - 8, 3, R4K_RGB(0x0A,0x0F,0x0A));
 }
 
 static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
 {
     switch (t) {
-    case T_GROUND:
-        /* Shaded dirt with a living grass crown; palette comes from the world band. */
+    case T_GROUND: {
+        /* Dirt with embedded stones and a grass cap that overhangs 1px, so
+         * the cap reads as its own layer instead of paint. */
+        uint32_t dk = R4K_RGB(0x10,0x14,0x1C);
         r4k_rect(c, sx, sy, TILE, TILE, g_pal_dirt);
-        r4k_rect(c, sx, sy, TILE, 4, g_pal_grass);
-        r4k_hline(c, sx, sy + TILE - 1, TILE, R4K_RGB(0x29,0x16,0x0D));
-        r4k_px(c, sx + 4, sy + 8,  R4K_RGB(0x78,0x49,0x24));
-        r4k_px(c, sx + 11, sy + 11, R4K_RGB(0x78,0x49,0x24));
+        r4k_rect(c, sx + 3, sy + 7, 4, 3, dk);
+        r4k_rect(c, sx + 4, sy + 8, 2, 1, g_pal_dirt);
+        r4k_rect(c, sx + 10, sy + 11, 3, 2, dk);
+        r4k_rect(c, sx + 6, sy + 13, 2, 1, dk);
+        r4k_hline(c, sx, sy + TILE - 1, TILE, dk);
+        r4k_rect(c, sx - 1, sy, TILE + 2, 4, g_pal_grass);
+        r4k_rect(c, sx - 1, sy, TILE + 2, 1, R4K_RGB(0xF2,0xF6,0xFF));
+        r4k_rect(c, sx + 2, sy + 2, 3, 2, dk);
+        r4k_rect(c, sx + 9, sy + 1, 4, 2, dk);
         break;
-    case T_BRICK:
-        /* Fired tile with mortar seams, a highlight crown and a beveled edge */
+    }
+    case T_BRICK: {
+        /* Fired clay with a dark mortar grid, icy/colored crown, chipped
+         * corners and a beveled base. */
+        uint32_t mortar = R4K_RGB(0x10,0x14,0x1C);
         r4k_rect(c, sx, sy, TILE, TILE, g_pal_brick);
-        r4k_rect(c, sx, sy, TILE, 3, g_pal_bricklit);
-        r4k_rect(c, sx, sy + 3, TILE, 1, R4K_RGB(0x73,0x29,0x14));
-        r4k_rect(c, sx, sy + 8, TILE, 2, R4K_RGB(0x5A,0x22,0x10));
-        r4k_rect(c, sx, sy + TILE - 2, TILE, 2, R4K_RGB(0x5A,0x22,0x10));
-        r4k_vline(c, sx + 7, sy, 8, R4K_RGB(0x5A,0x22,0x10));
-        r4k_vline(c, sx + 3, sy + 8, 8, R4K_RGB(0x5A,0x22,0x10));
-        r4k_vline(c, sx + 11, sy + 8, 8, R4K_RGB(0x5A,0x22,0x10));
+        r4k_rect(c, sx, sy, TILE, 2, g_pal_bricklit);
+        r4k_hline(c, sx, sy + 7, TILE, mortar);
+        r4k_hline(c, sx, sy + 12, TILE, mortar);
+        r4k_rect(c, sx, sy + 13, TILE, 3, mortar);
+        r4k_vline(c, sx + 5, sy + 2, 6, mortar);
+        r4k_vline(c, sx + 11, sy + 8, 5, mortar);
+        r4k_rect(c, sx, sy, 3, 3, mortar);              /* chips */
+        r4k_rect(c, sx + TILE - 3, sy + 5, 3, 3, mortar);
+        r4k_rect(c, sx, sy + TILE - 2, TILE, 2, mortar);
         break;
+    }
     case T_QUESTION:
     case T_QMUSH: {
+        /* Riveted gold block: dark outer frame, light inner bevel, corner
+         * rivets, near-black glyph. */
+        uint32_t dk = R4K_RGB(0x18,0x18,0x18);
         r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0xEF,0xC5,0x47));
         r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x8A,0x6E,0x20));
-        r4k_text(c, sx + 5, sy + 4, "?", R4K_RGB(0x18,0x18,0x18), 1);
+        r4k_frame(c, sx + 2, sy + 2, TILE - 4, TILE - 4, R4K_RGB(0xFF,0xF4,0xA0));
+        r4k_rect(c, sx + 1, sy + 1, 2, 2, dk);           /* rivets */
+        r4k_rect(c, sx + TILE - 3, sy + 1, 2, 2, dk);
+        r4k_rect(c, sx + 1, sy + TILE - 3, 2, 2, dk);
+        r4k_rect(c, sx + TILE - 3, sy + TILE - 3, 2, 2, dk);
+        r4k_text(c, sx + 5, sy + 4, "?", dk, 1);
         break;
     }
     case T_USED:
-        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x42,0x32,0x1F));
-        r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x1E,0x1A,0x12));
+        /* Spent: cold slate with a stamped X — never ground tones again. */
+        r4k_rect(c, sx, sy, TILE, TILE, R4K_RGB(0x2E,0x2A,0x33));
+        r4k_frame(c, sx, sy, TILE, TILE, R4K_RGB(0x12,0x12,0x18));
+        r4k_text(c, sx + 5, sy + 4, "X", R4K_RGB(0x6C,0x77,0x8C), 1);
         break;
     case T_COIN: {
         int cx = sx + TILE / 2, cy = sy + TILE / 2;
@@ -1344,10 +1371,18 @@ static void draw_tile(R4KCanvas *c, int t, int sx, int sy)
 
 static void draw_player(R4KCanvas *c, int sx, int sy)
 {
+    /* Capsule-runner rebuild: full dark outline, two-tone shading, no 1px
+     * details. Skin appears only on face and hands; arms wear sleeves. */
     uint32_t skin  = R4K_RGB(0xF7,0xC9,0x96);
+    uint32_t shade = R4K_RGB(0xD8,0x9A,0x68);
     uint32_t shirt = R4K_RGB(0xCE,0x4B,0x1E);
+    uint32_t shirtdk = R4K_RGB(0x8E,0x2E,0x10);
     uint32_t pants = R4K_RGB(0x2A,0x50,0x94);
-    uint32_t hair  = R4K_RGB(0x2A,0x1F,0x18);
+    uint32_t pantsdk = R4K_RGB(0x1A,0x32,0x60);
+    uint32_t shoe  = R4K_RGB(0x6B,0x3E,0x1E);
+    uint32_t shoedk = R4K_RGB(0x3E,0x24,0x10);
+    uint32_t white = R4K_RGB(0xFF,0xFF,0xFF);
+    uint32_t yellow = R4K_RGB(0xF2,0xC9,0x48);
     uint32_t dark  = R4K_RGB(0x10,0x14,0x1C);
     /* a landing squash frame plus a blink every few seconds so the sprite
      * reads as alive instead of a floating stamp */
@@ -1360,36 +1395,82 @@ static void draw_player(R4KCanvas *c, int sx, int sy)
     bool running = g_pl.vx > 120.0f || g_pl.vx < -120.0f;
 
     if (!g_pl.big) {
-        r4k_rect(c, sx + 2, sy,     8, 4, hair);          /* cap */
-        r4k_rect(c, sx + 1, sy + 3, 10, 6, skin);         /* face */
-        r4k_rect(c, sx + 3, sy + 5,  6, 2, hair);          /* brow */
-        if (!blink) { r4k_px(c, sx + 3, sy + 6, dark); r4k_px(c, sx + 8, sy + 6, dark); }
-        r4k_rect(c, sx + 4, sy + 8,  4, 1, hair);          /* moustache */
-        r4k_rect(c, sx + 1, sy + 9, 10, 4, shirt);        /* body */
-        if (!g_pl.on_ground) {
-            r4k_rect(c, sx,     sy + 7, 2, 4, skin);       /* raised arms */
-            r4k_rect(c, sx + 9, sy + 7, 2, 4, skin);
-        } else {
-            r4k_rect(c, sx + 1, sy + 9, 2, 4, skin);
-            r4k_rect(c, sx + 9, sy + 9, 2, 4, skin);
+        /* cap with shine + full brim */
+        r4k_rect(c, sx + 1, sy,     10, 1, dark);
+        r4k_rect(c, sx + 1, sy + 1, 10, 1, shirt);
+        r4k_rect(c, sx + 2, sy + 1, 2, 1, white);
+        r4k_rect(c, sx + 1, sy + 2, 10, 1, shirt);
+        r4k_rect(c, sx,     sy + 3, 12, 1, shirtdk);
+        r4k_rect(c, sx,     sy + 3, 1, 1, dark);
+        r4k_rect(c, sx + 11, sy + 3, 1, 1, dark);
+        /* face: whites stay put, pupils blink */
+        r4k_rect(c, sx + 1, sy + 4, 10, 1, dark);
+        r4k_rect(c, sx + 2, sy + 4, 8, 1, skin);
+        r4k_rect(c, sx + 1, sy + 5, 1, 2, dark);
+        r4k_rect(c, sx + 2, sy + 5, 1, 2, skin);
+        r4k_rect(c, sx + 3, sy + 5, 2, 2, white);
+        r4k_rect(c, sx + 5, sy + 5, 2, 2, skin);
+        r4k_rect(c, sx + 7, sy + 5, 2, 2, white);
+        r4k_rect(c, sx + 9, sy + 5, 1, 2, skin);
+        r4k_rect(c, sx + 10, sy + 5, 1, 2, dark);
+        if (!blink) {
+            r4k_rect(c, sx + 4, sy + 6, 1, 1, dark);
+            r4k_rect(c, sx + 7, sy + 6, 1, 1, dark);
         }
+        /* nose shadow + moustache bar */
+        r4k_rect(c, sx + 1, sy + 7, 1, 1, dark);
+        r4k_rect(c, sx + 2, sy + 7, 3, 1, skin);
+        r4k_rect(c, sx + 5, sy + 7, 2, 1, shade);
+        r4k_rect(c, sx + 7, sy + 7, 3, 1, skin);
+        r4k_rect(c, sx + 10, sy + 7, 1, 1, dark);
+        r4k_rect(c, sx + 1, sy + 8, 1, 1, dark);
+        r4k_rect(c, sx + 2, sy + 8, 2, 1, skin);
+        r4k_rect(c, sx + 4, sy + 8, 4, 1, dark);
+        r4k_rect(c, sx + 8, sy + 8, 2, 1, skin);
+        r4k_rect(c, sx + 10, sy + 8, 1, 1, dark);
+        /* shoulders + overall front with two buttons */
+        r4k_rect(c, sx,     sy + 9, 12, 1, dark);
+        r4k_rect(c, sx + 1, sy + 9, 10, 1, shirt);
+        r4k_rect(c, sx,     sy + 10, 1, 2, dark);
+        r4k_rect(c, sx + 1, sy + 10, 1, 2, shirt);
+        r4k_rect(c, sx + 2, sy + 10, 1, 2, pants);
+        r4k_rect(c, sx + 3, sy + 10, 2, 2, yellow);
+        r4k_rect(c, sx + 5, sy + 10, 1, 2, pants);
+        r4k_rect(c, sx + 6, sy + 10, 2, 2, yellow);
+        r4k_rect(c, sx + 8, sy + 10, 2, 2, pants);
+        r4k_rect(c, sx + 10, sy + 10, 1, 2, shirt);
+        r4k_rect(c, sx + 11, sy + 10, 1, 2, dark);
+        /* belt + hands */
+        r4k_rect(c, sx,     sy + 12, 1, 1, dark);
+        r4k_rect(c, sx + 1, sy + 12, 1, 1, skin);
+        r4k_rect(c, sx + 2, sy + 12, 8, 1, pantsdk);
+        r4k_rect(c, sx + 10, sy + 12, 1, 1, skin);
+        r4k_rect(c, sx + 11, sy + 12, 1, 1, dark);
         if (!g_pl.on_ground) {
-            r4k_rect(c, sx + 1, sy + 13, 5, 3, pants);
-            r4k_rect(c, sx + 7, sy + 13, 4, 3, pants);
+            /* tucked legs, arms thrown up */
+            r4k_rect(c, sx + 1, sy + 13, 4, 1, pants);
+            r4k_rect(c, sx + 7, sy + 13, 4, 1, pants);
+            r4k_rect(c, sx,     sy + 6, 2, 2, skin);
+            r4k_rect(c, sx + 10, sy + 6, 2, 2, skin);
+            r4k_rect(c, sx,     sy + 8, 2, 1, shirt);
+            r4k_rect(c, sx + 10, sy + 8, 2, 1, shirt);
         } else if (land) {
-            r4k_rect(c, sx - 1, sy + 13, 6, 2, pants);     /* squash frame */
-            r4k_rect(c, sx + 7, sy + 13, 6, 2, pants);
+            r4k_rect(c, sx,     sy + 13, 12, 1, pants);   /* squash frame */
         } else if (ph == 0) {
-            r4k_rect(c, sx + 0, sy + 13, 4, 3, pants);     /* lead leg */
-            r4k_rect(c, sx + 8, sy + 13, 4, 3, pants);
+            r4k_rect(c, sx,     sy + 13, 4, 1, pants);    /* lead leg */
+            r4k_rect(c, sx + 8, sy + 13, 4, 1, pants);
         } else if (ph == 1) {
-            r4k_rect(c, sx + 3, sy + 13, 3, 3, pants);     /* pass */
-            r4k_rect(c, sx + 7, sy + 13, 3, 3, pants);
+            r4k_rect(c, sx + 3, sy + 13, 3, 1, pants);    /* pass */
+            r4k_rect(c, sx + 6, sy + 13, 3, 1, pants);
         } else {
-            r4k_rect(c, sx + 1, sy + 13, 4, 3, pants);
-            r4k_rect(c, sx + 8, sy + 13, 5, 3, pants);
+            r4k_rect(c, sx + 1, sy + 13, 4, 1, pants);
+            r4k_rect(c, sx + 7, sy + 13, 4, 1, pants);
         }
-        if (running) { r4k_px(c, sx + 1, sy + 8, shirt); r4k_px(c, sx + 9, sy + 8, shirt); }
+        /* heavy shoes with dark soles */
+        r4k_rect(c, sx,     sy + 14, 12, 1, shoe);
+        r4k_rect(c, sx,     sy + 15, 12, 1, shoedk);
+        r4k_rect(c, sx,     sy + 14, 1, 2, dark);
+        r4k_rect(c, sx + 11, sy + 14, 1, 2, dark);
         return;
     }
 
@@ -1398,34 +1479,80 @@ static void draw_player(R4KCanvas *c, int sx, int sy)
      * character — not the small one shifted up. The hitbox stays 12 wide, so
      * the sprite is drawn one pixel proud on each side. */
     int ox = sx - 1;
-    r4k_rect(c, ox + 2, sy,      10, 6, hair);        /* cap */
-    r4k_rect(c, ox + 1, sy + 5,  12, 6, skin);        /* face */
-    r4k_rect(c, ox + 3, sy + 5,   8, 2, hair);        /* brow shadow */
+    /* cap crown + shine + wide brim */
+    r4k_rect(c, ox + 2, sy,     10, 1, dark);
+    r4k_rect(c, ox + 2, sy + 1, 10, 3, shirt);
+    r4k_rect(c, ox + 3, sy + 1, 2, 2, white);
+    r4k_rect(c, ox + 1, sy + 4, 12, 1, shirtdk);
+    r4k_rect(c, ox + 1, sy + 4, 1, 1, dark);
+    r4k_rect(c, ox + 12, sy + 4, 1, 1, dark);
+    /* face */
+    r4k_rect(c, ox + 2, sy + 5, 1, 5, dark);
+    r4k_rect(c, ox + 3, sy + 5, 8, 1, skin);
+    r4k_rect(c, ox + 3, sy + 6, 1, 2, skin);
+    r4k_rect(c, ox + 4, sy + 6, 2, 2, white);
+    r4k_rect(c, ox + 6, sy + 6, 2, 2, skin);
+    r4k_rect(c, ox + 8, sy + 6, 2, 2, white);
+    r4k_rect(c, ox + 10, sy + 6, 1, 2, skin);
+    r4k_rect(c, ox + 11, sy + 5, 1, 5, dark);
     if (!blink) {
-        r4k_px(c, ox + 4, sy + 8, dark);
-        r4k_px(c, ox + 9, sy + 8, dark);
+        r4k_rect(c, ox + 5, sy + 7, 1, 1, dark);
+        r4k_rect(c, ox + 8, sy + 7, 1, 1, dark);
     }
-    r4k_rect(c, ox,     sy + 11, 14, 8, shirt);       /* broad body */
-    r4k_rect(c, ox + 1, sy + 11,  3, 8, skin);        /* arms */
-    r4k_rect(c, ox + 10, sy + 11, 3, 8, skin);
-    r4k_rect(c, ox + 3, sy + 13,  8, 5, pants);       /* overalls */
+    r4k_rect(c, ox + 3, sy + 8, 3, 1, skin);
+    r4k_rect(c, ox + 6, sy + 8, 2, 1, shade);   /* nose */
+    r4k_rect(c, ox + 8, sy + 8, 3, 1, skin);
+    r4k_rect(c, ox + 3, sy + 9, 2, 1, skin);
+    r4k_rect(c, ox + 5, sy + 9, 4, 1, dark);    /* moustache */
+    r4k_rect(c, ox + 9, sy + 9, 2, 1, skin);
+    r4k_rect(c, ox + 3, sy + 10, 8, 1, shade);  /* jaw shadow */
+    /* broad shoulders + overall front with buttons */
+    r4k_rect(c, ox,     sy + 11, 14, 1, dark);
+    r4k_rect(c, ox + 1, sy + 11, 12, 1, shirt);
+    r4k_rect(c, ox,     sy + 12, 1, 5, dark);
+    r4k_rect(c, ox + 1, sy + 12, 2, 5, shirt);
+    r4k_rect(c, ox + 3, sy + 12, 8, 5, pants);
+    r4k_rect(c, ox + 11, sy + 12, 2, 5, shirt);
+    r4k_rect(c, ox + 13, sy + 12, 1, 5, dark);
+    r4k_rect(c, ox + 4, sy + 13, 2, 2, yellow);
+    r4k_rect(c, ox + 8, sy + 13, 2, 2, yellow);
+    /* belt + hands */
+    r4k_rect(c, ox,     sy + 17, 1, 2, dark);
+    r4k_rect(c, ox + 1, sy + 17, 2, 2, skin);
+    r4k_rect(c, ox + 3, sy + 17, 8, 2, pantsdk);
+    r4k_rect(c, ox + 11, sy + 17, 2, 2, skin);
+    r4k_rect(c, ox + 13, sy + 17, 1, 2, dark);
     if (!g_pl.on_ground) {
-        r4k_rect(c, ox + 1, sy + 19, 6, 5, pants);
-        r4k_rect(c, ox + 8, sy + 19, 6, 5, pants);
+        /* tucked legs, arms thrown up */
+        r4k_rect(c, ox + 2, sy + 19, 4, 3, pants);
+        r4k_rect(c, ox + 8, sy + 19, 4, 3, pants);
+        r4k_rect(c, ox,     sy + 8, 2, 3, skin);
+        r4k_rect(c, ox + 12, sy + 8, 2, 3, skin);
+        r4k_rect(c, ox,     sy + 11, 2, 1, shirt);
+        r4k_rect(c, ox + 12, sy + 11, 2, 1, shirt);
+    } else if (land) {
+        r4k_rect(c, ox,     sy + 19, 14, 2, pants);   /* squash */
     } else if (ph == 0) {
-        r4k_rect(c, ox,     sy + 19, 5, 5, pants);     /* lead leg */
-        r4k_rect(c, ox + 9, sy + 19, 5, 5, pants);
+        r4k_rect(c, ox + 1, sy + 19, 4, 3, pants);    /* lead leg */
+        r4k_rect(c, ox + 9, sy + 19, 4, 3, pants);
     } else if (ph == 1) {
-        r4k_rect(c, ox + 3, sy + 19, 4, 5, pants);     /* pass */
-        r4k_rect(c, ox + 8, sy + 19, 4, 5, pants);
+        r4k_rect(c, ox + 4, sy + 19, 2, 3, pants);    /* pass */
+        r4k_rect(c, ox + 8, sy + 19, 2, 3, pants);
     } else {
-        r4k_rect(c, ox + 2, sy + 19, 5, 5, pants);
-        r4k_rect(c, ox + 10, sy + 19, 5, 5, pants);
+        r4k_rect(c, ox + 2, sy + 19, 4, 3, pants);
+        r4k_rect(c, ox + 8, sy + 19, 4, 3, pants);
     }
-    if (running) {
-        r4k_rect(c, ox - 1, sy + 12, 3, 7, skin);      /* pump arms */
-        r4k_rect(c, ox + 12, sy + 12, 3, 7, skin);
+    if (running && g_pl.on_ground) {
+        r4k_rect(c, ox - 1, sy + 13, 2, 4, shirt);     /* pump arms */
+        r4k_rect(c, ox - 1, sy + 17, 2, 2, skin);
+        r4k_rect(c, ox + 13, sy + 13, 2, 4, shirt);
+        r4k_rect(c, ox + 13, sy + 17, 2, 2, skin);
     }
+    /* heavy shoes with dark soles */
+    r4k_rect(c, ox + 1, sy + 22, 12, 1, shoe);
+    r4k_rect(c, ox + 1, sy + 23, 12, 1, shoedk);
+    r4k_rect(c, ox + 1, sy + 22, 1, 2, dark);
+    r4k_rect(c, ox + 12, sy + 22, 1, 2, dark);
 }
 
 static void draw_enemy(R4KCanvas *c, const Enemy *e)
@@ -1442,59 +1569,124 @@ static void draw_enemy(R4KCanvas *c, const Enemy *e)
     }
     float flap = sinf(g_time_acc * 10.0f + e->phase);
     switch (e->kind) {
-    case 1: { /* shell-backed turtle */
-        r4k_rect(c, sx, sy + 4, 14, 10, R4K_RGB(0x3A,0x7A,0x3E));
-        r4k_rect(c, sx + 2, sy + 4, 10, 2, R4K_RGB(0x52,0xA8,0x58));
-        r4k_rect(c, sx + 5, sy + 6, 4, 6, R4K_RGB(0x2E,0x5C,0x30));  /* shell ridge */
-        r4k_rect(c, sx + 3, sy + 2, 8, 4, R4K_RGB(0xD0,0xE2,0x60));
-        r4k_rect(c, sx + 4, sy + 3, 2, 2, R4K_RGB(0x10,0x14,0x1C));
-        r4k_rect(c, sx + 8, sy + 3, 2, 2, R4K_RGB(0x10,0x14,0x1C));
+    case 1: { /* dome-shell turtle */
+        uint32_t sh = R4K_RGB(0x3A,0x7A,0x3E), rim = R4K_RGB(0x7A,0xDC,0xA0);
+        uint32_t dk = R4K_RGB(0x10,0x14,0x1C), wh = R4K_RGB(0xFF,0xFF,0xFF);
+        r4k_rect(c, sx + 5, sy + 1, 1, 4, dk);          /* head */
+        r4k_rect(c, sx + 6, sy + 1, 3, 4, sh);
+        r4k_rect(c, sx + 9, sy + 1, 1, 4, dk);
+        r4k_rect(c, sx + 6, sy + 2, 2, 2, wh);          /* eye stripe */
+        r4k_rect(c, sx + 6, sy + 3, 2, 1, dk);
+        r4k_rect(c, sx + 4, sy + 5, 6, 1, dk);          /* dome crown */
+        r4k_rect(c, sx + 4, sy + 5, 6, 1, rim);
+        r4k_rect(c, sx + 3, sy + 6, 1, 5, dk);
+        r4k_rect(c, sx + 3, sy + 6, 2, 4, rim);         /* rim arc */
+        r4k_rect(c, sx + 5, sy + 6, 5, 5, sh);
+        r4k_rect(c, sx + 10, sy + 6, 1, 5, sh);
+        r4k_rect(c, sx + 11, sy + 6, 1, 5, dk);
+        r4k_rect(c, sx + 2, sy + 7, 1, 4, dk);
+        r4k_rect(c, sx + 2, sy + 7, 1, 4, sh);
+        r4k_rect(c, sx + 12, sy + 7, 1, 4, dk);
+        r4k_rect(c, sx + 2, sy + 11, 11, 1, dk);        /* base line */
         int step = (flap > 0.0f) ? 1 : -1;              /* foot shuffle */
-        r4k_rect(c, sx + 2 + step, sy + 13, 4, 1, R4K_RGB(0x4A,0x2C,0x18));
-        r4k_rect(c, sx + 9 - step, sy + 13, 4, 1, R4K_RGB(0x4A,0x2C,0x18));
+        r4k_rect(c, sx + 1 + step, sy + 12, 4, 2, R4K_RGB(0x4A,0x2C,0x18));
+        r4k_rect(c, sx + 9 - step, sy + 12, 4, 2, R4K_RGB(0x4A,0x2C,0x18));
         break;
     }
-    case 2: { /* airborne turtle */
-        r4k_rect(c, sx, sy + 2, 14, 11, R4K_RGB(0x3A,0x7A,0x3E));
-        int wlift = (flap > 0.0f) ? 2 : 0;              /* wing beat */
-        r4k_rect(c, sx + 1, sy - 2 - wlift, 5, 4, R4K_RGB(0xB0,0xC4,0xFF));
-        r4k_rect(c, sx + 8, sy - 2 - wlift, 5, 4, R4K_RGB(0xB0,0xCA,0xFF));
-        r4k_rect(c, sx + 3, sy, 8, 4, R4K_RGB(0xD0,0xE2,0x60));
-        r4k_px(c, sx + 4, sy + 1, R4K_RGB(0x10,0x14,0x1C));
-        r4k_px(c, sx + 9, sy + 1, R4K_RGB(0x10,0x14,0x1C));
+    case 2: { /* chevron-wing flyer */
+        uint32_t sh = R4K_RGB(0x3A,0x7A,0x3E), rim = R4K_RGB(0x7A,0xDC,0xA0);
+        uint32_t dk = R4K_RGB(0x10,0x14,0x1C), mem = R4K_RGB(0xE8,0xF0,0xFF);
+        int wlift = (flap > 0.0f) ? 0 : 3;              /* two-frame beat */
+        r4k_rect(c, sx,     sy - 2 + wlift, 5, 2, mem); /* left chevron */
+        r4k_rect(c, sx + 3, sy - 4 + wlift, 3, 2, mem);
+        r4k_rect(c, sx,     sy - 2 + wlift, 5, 1, dk);
+        r4k_rect(c, sx + 9, sy - 2 + wlift, 5, 2, mem); /* right chevron */
+        r4k_rect(c, sx + 8, sy - 4 + wlift, 3, 2, mem);
+        r4k_rect(c, sx + 9, sy - 2 + wlift, 5, 1, dk);
+        r4k_rect(c, sx + 3, sy + 3, 8, 1, dk);          /* dome */
+        r4k_rect(c, sx + 3, sy + 3, 8, 1, rim);
+        r4k_rect(c, sx + 2, sy + 4, 1, 6, dk);
+        r4k_rect(c, sx + 2, sy + 4, 2, 5, rim);
+        r4k_rect(c, sx + 4, sy + 4, 6, 6, sh);
+        r4k_rect(c, sx + 10, sy + 4, 1, 6, sh);
+        r4k_rect(c, sx + 11, sy + 4, 1, 6, dk);
+        r4k_rect(c, sx + 2, sy + 10, 10, 1, dk);
+        r4k_rect(c, sx + 5, sy, 4, 3, sh);              /* head */
+        r4k_rect(c, sx + 6, sy + 1, 2, 2, rim);
         break;
     }
-    case 3: { /* piranha plant in a pipe */
-        r4k_rect(c, sx + 5, sy + 5, 4, 9, R4K_RGB(0x3A,0x7A,0x30));
-        r4k_rect(c, sx + 1, sy + 8, 4, 2, R4K_RGB(0x2E,0x5C,0x26));  /* leaves */
-        r4k_rect(c, sx + 9, sy + 8, 4, 2, R4K_RGB(0x2E,0x5C,0x26));
-        r4k_rect(c, sx + 3, sy, 8, 6, R4K_RGB(0xD6,0x60,0x3A));
-        r4k_rect(c, sx + 4, sy + 1, 2, 2, R4K_RGB(0xF0,0x80,0x54));
-        r4k_rect(c, sx + 8, sy + 1, 2, 2, R4K_RGB(0xF0,0x80,0x54));
+    case 3: { /* spotted snapdragon: round head, jaw, thorn leaves */
+        uint32_t hd = R4K_RGB(0xD6,0x60,0x3A), spot = R4K_RGB(0xFF,0xFF,0xFF);
+        uint32_t dk = R4K_RGB(0x10,0x14,0x1C), jaw = R4K_RGB(0x6E,0x1A,0x10);
+        uint32_t st = R4K_RGB(0x3A,0x7A,0x30), th = R4K_RGB(0x2E,0x5C,0x26);
+        bool open = (sinf(g_time_acc * 4.0f + e->phase) > 0.0f);
+        r4k_rect(c, sx + 6, sy + 6, 2, 8, st);          /* stem */
+        r4k_rect(c, sx + 2, sy + 9, 4, 2, th);          /* thorn leaves */
+        r4k_rect(c, sx + 8, sy + 9, 4, 2, th);
+        r4k_rect(c, sx + 4, sy, 6, 1, dk);
+        r4k_rect(c, sx + 3, sy + 1, 8, 1, hd);
+        r4k_rect(c, sx + 3, sy + 1, 2, 2, spot);
+        r4k_rect(c, sx + 2, sy + 2, 10, 2, hd);
+        r4k_rect(c, sx + 9, sy + 2, 2, 2, spot);
+        r4k_rect(c, sx + 2, sy + 2, 1, 2, dk);
+        r4k_rect(c, sx + 11, sy + 2, 1, 2, dk);
+        r4k_rect(c, sx + 5, sy + 3, 4, open ? 2 : 1, jaw);  /* jaw */
+        r4k_rect(c, sx + 3, sy + 4, 8, 1, hd);
+        r4k_rect(c, sx + 4, sy + 5, 6, 1, hd);
+        r4k_rect(c, sx + 4, sy + 5, 6, 1, dk);
         break;
     }
-    case 4: { /* bullet */
-        r4k_rect(c, sx + 2, sy + 2, 10, 10, R4K_RGB(0x2E,0x2A,0x2E));
-        r4k_rect(c, sx + 4, sy + 4, 6, 6, R4K_RGB(0x66,0x66,0x70));
-        r4k_rect(c, sx - 3, sy + 6, 4, 2, R4K_RGB(0xF2,0xF6,0xFF));  /* speed streak */
+    case 4: { /* torpedo: nose cone, tail fins, stripe, angry eye */
+        uint32_t bd = R4K_RGB(0x2E,0x2A,0x2E), lt = R4K_RGB(0x66,0x66,0x70);
+        uint32_t dk = R4K_RGB(0x10,0x14,0x1C), wh = R4K_RGB(0xF2,0xF6,0xFF);
+        r4k_rect(c, sx + 1, sy + 2, 3, 2, dk);          /* tail fins */
+        r4k_rect(c, sx + 1, sy + 10, 3, 2, dk);
+        r4k_rect(c, sx + 3, sy + 4, 8, 6, bd);          /* hull */
+        r4k_rect(c, sx + 3, sy + 4, 8, 1, dk);
+        r4k_rect(c, sx + 3, sy + 9, 8, 1, dk);
+        r4k_rect(c, sx + 4, sy + 5, 6, 1, lt);          /* top stripe */
+        r4k_rect(c, sx + 11, sy + 5, 2, 4, bd);         /* nose cone */
+        r4k_rect(c, sx + 13, sy + 6, 1, 2, dk);
+        r4k_rect(c, sx + 5, sy + 6, 2, 2, wh);          /* angry eye */
+        r4k_rect(c, sx + 5, sy + 7, 2, 1, dk);
+        r4k_rect(c, sx - 3, sy + 6, 3, 2, wh);          /* exhaust */
         break;
     }
-    default: { /* mushroom goomba */
-        /* rounded cap + small eyes and a moustache; no protruding chin
-         * "tusks" */
-        r4k_rect(c, sx + 2, sy + 2, 10, 12, R4K_RGB(0x9A,0x5A,0x2C));
-        r4k_rect(c, sx + 1, sy, 12, 4, R4K_RGB(0xC0,0x82,0x4A));
-        r4k_rect(c, sx + 3, sy + 3, 8, 2, R4K_RGB(0xC8,0x74,0x42));
-        r4k_px(c, sx + 4, sy + 3, R4K_RGB(0x10,0x14,0x1C));
-        r4k_px(c, sx + 9, sy + 3, R4K_RGB(0x10,0x14,0x1C));
-        r4k_rect(c, sx + 3, sy + 5, 6, 1, R4K_RGB(0xC0,0x82,0x4A));
-        r4k_rect(c, sx + 1, sy + 13, 4, 1, R4K_RGB(0x5A,0x32,0x14));
-        r4k_rect(c, sx + 9, sy + 13, 4, 1, R4K_RGB(0x5A,0x32,0x14));
+    default: { /* grumbler: trapezoid body, angry brow, white eyes */
+        uint32_t cap = R4K_RGB(0x9A,0x5A,0x2C), flesh = R4K_RGB(0xA0,0x5A,0x2C);
+        uint32_t shd = R4K_RGB(0x6E,0x3A,0x1A), dk = R4K_RGB(0x10,0x14,0x1C);
+        uint32_t wh = R4K_RGB(0xFF,0xFF,0xFF);
+        r4k_rect(c, sx + 5, sy, 4, 1, dk);
+        r4k_rect(c, sx + 4, sy + 1, 1, 1, dk);
+        r4k_rect(c, sx + 5, sy + 1, 4, 1, cap);
+        r4k_rect(c, sx + 9, sy + 1, 1, 1, dk);
+        r4k_rect(c, sx + 3, sy + 2, 1, 1, dk);
+        r4k_rect(c, sx + 4, sy + 2, 6, 1, cap);
+        r4k_rect(c, sx + 10, sy + 2, 1, 1, dk);
+        r4k_rect(c, sx + 2, sy + 3, 1, 1, dk);
+        r4k_rect(c, sx + 3, sy + 3, 8, 1, cap);
+        r4k_rect(c, sx + 11, sy + 3, 1, 1, dk);
+        r4k_rect(c, sx + 3, sy + 4, 8, 1, dk);          /* brow bar */
+        r4k_rect(c, sx + 2, sy + 5, 10, 2, flesh);
+        r4k_rect(c, sx + 10, sy + 5, 2, 2, shd);
+        r4k_rect(c, sx + 4, sy + 5, 2, 2, wh);
+        r4k_rect(c, sx + 8, sy + 5, 2, 2, wh);
+        r4k_rect(c, sx + 5, sy + 6, 1, 1, dk);
+        r4k_rect(c, sx + 8, sy + 6, 1, 1, dk);
+        r4k_rect(c, sx + 1, sy + 7, 12, 5, flesh);
+        r4k_rect(c, sx + 1, sy + 7, 1, 5, dk);
+        r4k_rect(c, sx + 12, sy + 7, 1, 5, dk);
+        r4k_rect(c, sx + 10, sy + 7, 2, 5, shd);
+        r4k_rect(c, sx + 1, sy + 12, 4, 2, R4K_RGB(0x3A,0x20,0x10));
+        r4k_rect(c, sx + 9, sy + 12, 4, 2, R4K_RGB(0x3A,0x20,0x10));
         break;
     }
     }
 }
 
+/* Three distinct bodies in a shared 22x22 box. The post-hit flash no longer
+ * recolors the body (that washed out the silhouette); instead a white outline
+ * frame marks it, green marks the damage window, red marks the wind-up. */
 static void draw_boss(R4KCanvas *c)
 {
     if (!g_boss.alive) return;
@@ -1503,29 +1695,91 @@ static void draw_boss(R4KCanvas *c)
     bool crouch = (g_boss.wind > 0.0f);
     if (crouch) sy += 2;
 
+    uint32_t dk = R4K_RGB(0x10,0x14,0x1C);
+    uint32_t wh = R4K_RGB(0xF2,0xF6,0xFF);
     bool lit = (g_boss.flash > 0.0f) && ((((int)(g_boss.flash * 30.0f)) & 1) != 0);
-    uint32_t body, trim;
-    if (g_boss.kind == 2) { body = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x23,0x80,0x46); trim = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x12,0x48,0x24); }
-    else if (g_boss.kind == 3) { body = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x28,0x58,0xA0); trim = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x10,0x28,0x48); }
-    else { body = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x6A,0x2E,0x8C); trim = lit ? R4K_RGB(0xF2,0xF6,0xFF) : R4K_RGB(0x3C,0x18,0x52); }
-    uint32_t eye = R4K_RGB(0xEC,0xC4,0x48);
 
-    if (g_boss.hit_cd <= 0.0f) {
-        r4k_frame(c, sx - 2, sy - 2, 26, 24, R4K_RGB(0x5C,0xC9,0x6E));
-        r4k_frame(c, sx - 3, sy - 3, 28, 26, R4K_RGB(0x3A,0x7A,0x3E));
+    if (g_boss.hit_cd <= 0.0f)
+        r4k_frame(c, sx - 2, sy - 2, 26, 26, R4K_RGB(0x5C,0xC9,0x6E));
+    if (lit)
+        r4k_frame(c, sx - 3, sy - 3, 28, 28, wh);
+
+    if (g_boss.kind == 2) {
+        /* PIPE SERPENT: pipe base, rising neck, lunging head */
+        uint32_t bd = R4K_RGB(0x23,0x80,0x46), lt = R4K_RGB(0x7A,0xCA,0xD8);
+        int lunge = crouch ? 2 : 0;
+        r4k_rect(c, sx + 2, sy + 14, 18, 8, g_pal_pipe);
+        r4k_rect(c, sx + 2, sy + 14, 18, 2, g_pal_pipelt);
+        r4k_rect(c, sx + 2, sy + 14, 2, 8, dk);
+        r4k_rect(c, sx + 18, sy + 14, 2, 8, dk);
+        r4k_rect(c, sx + 9, sy + 6, 4, 9, bd);        /* neck */
+        r4k_rect(c, sx + 9, sy + 6, 1, 9, dk);
+        r4k_rect(c, sx + 12, sy + 6, 1, 9, dk);
+        r4k_rect(c, sx + 10, sy + 7, 1, 6, lt);
+        r4k_rect(c, sx + 5, sy + lunge, 12, 6, bd);   /* head */
+        r4k_rect(c, sx + 5, sy + lunge, 12, 1, dk);
+        r4k_rect(c, sx + 5, sy + lunge, 1, 6, dk);
+        r4k_rect(c, sx + 16, sy + lunge, 1, 6, dk);
+        r4k_rect(c, sx + 7, sy + 2 + lunge, 3, 3, wh);
+        r4k_rect(c, sx + 12, sy + 2 + lunge, 3, 3, wh);
+        r4k_rect(c, sx + 8, sy + 3 + lunge, 1, 1, dk);
+        r4k_rect(c, sx + 13, sy + 3 + lunge, 1, 1, dk);
+        if (crouch) {                                  /* jaw drops */
+            r4k_rect(c, sx + 7, sy + 6 + lunge, 8, 2, R4K_RGB(0x6E,0x1A,0x10));
+        } else {
+            r4k_rect(c, sx + 7, sy + 6 + lunge, 8, 1, dk);
+        }
+    } else if (g_boss.kind == 3) {
+        /* EMBER BRUTE: horned bulk, horns tilt into the wind-up */
+        uint32_t bd = R4K_RGB(0x28,0x58,0xA0), tr = R4K_RGB(0x10,0x28,0x48);
+        uint32_t hn = R4K_RGB(0xE8,0xD8,0xB0);
+        int tilt = crouch ? 2 : 0;
+        r4k_rect(c, sx + 1 - tilt, sy, 4, 5, hn);      /* horns */
+        r4k_rect(c, sx + 1 - tilt, sy, 4, 1, dk);
+        r4k_rect(c, sx + 17 + tilt, sy, 4, 5, hn);
+        r4k_rect(c, sx + 17 + tilt, sy, 4, 1, dk);
+        r4k_rect(c, sx + 3, sy + 4, 16, 3, tr);        /* brow plate */
+        r4k_rect(c, sx + 3, sy + 4, 16, 1, dk);
+        r4k_rect(c, sx + 1, sy + 7, 20, 13, bd);       /* bulk */
+        r4k_rect(c, sx + 1, sy + 7, 1, 13, dk);
+        r4k_rect(c, sx + 20, sy + 7, 1, 13, dk);
+        r4k_rect(c, sx + 3, sy + 8, 3, 10, tr);        /* side shade */
+        r4k_rect(c, sx + 5, sy + 9, 3, 3, wh);         /* eyes */
+        r4k_rect(c, sx + 14, sy + 9, 3, 3, wh);
+        r4k_rect(c, sx + 6, sy + 10, 1, 1, dk);
+        r4k_rect(c, sx + 15, sy + 10, 1, 1, dk);
+        r4k_rect(c, sx + 8, sy + 14, 6, 2, dk);       /* grim jaw */
+        r4k_rect(c, sx + 2, sy + 20, 5, 2, tr);       /* feet */
+        r4k_rect(c, sx + 15, sy + 20, 5, 2, tr);
+        r4k_rect(c, sx + 2, sy + 20, 5, 1, dk);
+        r4k_rect(c, sx + 15, sy + 20, 5, 1, dk);
+    } else {
+        /* OVERSEER CRAB: wide clawed body, claws open on wind-up */
+        uint32_t bd = R4K_RGB(0x6A,0x2E,0x8C), tr = R4K_RGB(0x3C,0x18,0x52);
+        int open = crouch ? 3 : 0;
+        r4k_rect(c, sx,     sy + 8 - open, 5, 9, tr); /* claws */
+        r4k_rect(c, sx,     sy + 8 - open, 5, 1, dk);
+        r4k_rect(c, sx,     sy + 8 - open, 1, 9, dk);
+        r4k_rect(c, sx + 17, sy + 8 - open, 5, 9, tr);
+        r4k_rect(c, sx + 17, sy + 8 - open, 5, 1, dk);
+        r4k_rect(c, sx + 21, sy + 8 - open, 1, 9, dk);
+        r4k_rect(c, sx + 3, sy + 6, 16, 14, bd);       /* carapace */
+        r4k_rect(c, sx + 3, sy + 6, 16, 1, dk);
+        r4k_rect(c, sx + 3, sy + 6, 1, 14, dk);
+        r4k_rect(c, sx + 18, sy + 6, 1, 14, dk);
+        r4k_rect(c, sx + 5, sy + 7, 12, 2, tr);       /* shell bands */
+        r4k_rect(c, sx + 5, sy + 11, 12, 2, tr);
+        r4k_rect(c, sx + 7, sy + 2, 2, 5, tr);        /* eye stalks */
+        r4k_rect(c, sx + 13, sy + 2, 2, 5, tr);
+        r4k_rect(c, sx + 6, sy, 4, 4, wh);
+        r4k_rect(c, sx + 12, sy, 4, 4, wh);
+        r4k_rect(c, sx + 7, sy + 1, 2, 2, dk);
+        r4k_rect(c, sx + 13, sy + 1, 2, 2, dk);
+        r4k_rect(c, sx + 5, sy + 20, 4, 2, tr);       /* feet */
+        r4k_rect(c, sx + 13, sy + 20, 4, 2, tr);
     }
-    r4k_rect(c, sx + 1, sy + 4, 20, 18, body);
-    r4k_rect(c, sx + 3, sy,     16,  6, trim);        /* crown */
-    r4k_px(c, sx + 4, sy + 1, body);
-    r4k_px(c, sx + 13, sy + 1, body);
-    r4k_rect(c, sx + 4, sy + 9,  5,  5, eye);         /* eyes */
-    r4k_rect(c, sx + 13, sy + 9, 5,  5, eye);
-    r4k_px(c, sx + 6, sy + 11, R4K_RGB(0x10,0x14,0x1C));
-    r4k_px(c, sx + 15, sy + 11, R4K_RGB(0x10,0x14,0x1C));
-    r4k_rect(c, sx + 2, sy + 20, 5, 2, trim);         /* feet */
-    r4k_rect(c, sx + 15, sy + 20, 5, 2, trim);
 
-    if (crouch) r4k_frame(c, sx - 1, sy + 22, 22, 3, R4K_RGB(0xE2,0x3E,0x32));
+    if (crouch) r4k_frame(c, sx - 1, sy + 22, 24, 3, R4K_RGB(0xE2,0x3E,0x32));
 
     /* hits remaining, so the fight is readable: live pips gold with a dark
      * frame, spent hits as hollow slots */
@@ -1544,33 +1798,46 @@ static void draw_powerup(R4KCanvas *c)
 {
     if (!g_pw.alive) return;
     int sx = (int)(g_pw.x - g_cam), sy = (int)g_pw.y;
-    r4k_rect(c, sx + 1, sy + 1, 10, 10, R4K_RGB(0xE2,0x3E,0x32));
-    r4k_rect(c, sx + 1, sy + 1, 10, 4, R4K_RGB(0xF2,0xF6,0xFF));
-    r4k_px(c, sx + 4, sy + 2, R4K_RGB(0xE2,0x3E,0x32));
-    r4k_px(c, sx + 7, sy + 2, R4K_RGB(0xE2,0x3E,0x32));
-    r4k_rect(c, sx + 3, sy + 11, 6, 2, R4K_RGB(0xF2,0xC8,0xA0));
+    uint32_t dk = R4K_RGB(0x10,0x14,0x1C);
+    r4k_rect(c, sx + 1, sy, 10, 7, R4K_RGB(0xE2,0x3E,0x32));   /* cap */
+    r4k_rect(c, sx + 1, sy, 10, 1, dk);
+    r4k_rect(c, sx + 1, sy, 1, 7, dk);
+    r4k_rect(c, sx + 10, sy, 1, 7, dk);
+    r4k_rect(c, sx + 3, sy + 2, 2, 2, R4K_RGB(0xF2,0xF6,0xFF));
+    r4k_rect(c, sx + 7, sy + 2, 2, 2, R4K_RGB(0xF2,0xF6,0xFF));
+    r4k_rect(c, sx + 3, sy + 7, 6, 5, R4K_RGB(0xF7,0xC9,0x96)); /* stem */
+    r4k_rect(c, sx + 3, sy + 7, 1, 5, dk);
+    r4k_rect(c, sx + 8, sy + 7, 1, 5, dk);
+    r4k_rect(c, sx + 5, sy + 8, 2, 2, dk);                    /* eyes */
 }
 
 static void runner_draw(R4KCanvas *c)
 {
-    int world = g_level / 3;   /* 0 = day, 1 = underground, 2 = high/castle */
+    int world = g_level / 3;   /* 0 = day, 1 = cavern, 2 = ember castle */
     uint32_t top, bot, hill;
     if (world >= 2) {
-        top = R4K_RGB(0x7A,0x3A,0x58); bot = R4K_RGB(0xD0,0x8A,0x68); hill = R4K_RGB(0x8E,0x6A,0x4E);
-        g_pal_dirt = R4K_RGB(0x4A,0x32,0x3A); g_pal_grass = R4K_RGB(0x8E,0x5A,0x4E);
-        g_pal_brick = R4K_RGB(0x64,0x4A,0x5C); g_pal_bricklit = R4K_RGB(0x9A,0x72,0x84);
+        top = R4K_RGB(0x2E,0x14,0x30); bot = R4K_RGB(0xD0,0x68,0x38); hill = R4K_RGB(0x5A,0x2A,0x44);
+        g_pal_dirt = R4K_RGB(0x3A,0x22,0x30); g_pal_grass = R4K_RGB(0xC0,0x7A,0x3A);
+        g_pal_brick = R4K_RGB(0x3A,0x3A,0x44); g_pal_bricklit = R4K_RGB(0x9A,0xD0,0xE8);
+        g_pal_pipe = R4K_RGB(0x7A,0x3A,0x5A); g_pal_pipelt = R4K_RGB(0xD8,0x8A,0xA8);
+        g_pal_hill2 = R4K_RGB(0x3A,0x1A,0x30);
     } else if (world == 1) {
-        top = R4K_RGB(0x1E,0x2B,0x44); bot = R4K_RGB(0x4A,0x5C,0x78); hill = R4K_RGB(0x2E,0x66,0x56);
-        g_pal_dirt = R4K_RGB(0x3E,0x38,0x30); g_pal_grass = R4K_RGB(0x4A,0x74,0x5A);
-        g_pal_brick = R4K_RGB(0x5A,0x50,0x44); g_pal_bricklit = R4K_RGB(0x86,0x78,0x64);
+        top = R4K_RGB(0x0B,0x25,0x30); bot = R4K_RGB(0x1D,0x4A,0x53); hill = R4K_RGB(0x14,0x52,0x4E);
+        g_pal_dirt = R4K_RGB(0x2E,0x3B,0x3A); g_pal_grass = R4K_RGB(0x3F,0xA3,0x7C);
+        g_pal_brick = R4K_RGB(0x4A,0x4A,0x55); g_pal_bricklit = R4K_RGB(0x8A,0x8A,0x96);
+        g_pal_pipe = R4K_RGB(0x2E,0x7A,0x8A); g_pal_pipelt = R4K_RGB(0x7A,0xCA,0xD8);
+        g_pal_hill2 = R4K_RGB(0x0D,0x3A,0x3E);
     } else {
         top = R4K_RGB(0x4A,0x84,0xD8); bot = R4K_RGB(0xA8,0xD0,0xF0); hill = R4K_RGB(0x6E,0xA8,0x74);
         g_pal_dirt = R4K_RGB(0x52,0x33,0x1C); g_pal_grass = R4K_RGB(0x5A,0x8C,0x3E);
         g_pal_brick = R4K_RGB(0xA0,0x3E,0x23); g_pal_bricklit = R4K_RGB(0xF1,0x84,0x56);
+        g_pal_pipe = R4K_RGB(0x3E,0x9E,0x5C); g_pal_pipelt = R4K_RGB(0x8A,0xDC,0xA0);
+        g_pal_hill2 = R4K_RGB(0x4E,0x88,0x54);
     }
     r4k_gradient(c, top, bot);
 
-    /* distant hills, so scrolling is visible */
+    /* two parallax hill bands plus one motif per world, so scrolling is
+     * visible and each band has a backdrop, not a void */
     for (int i = 0; i < 8; i++) {
         int hx = (int)(i * 96 - (g_cam * 0.35f));
         hx = ((hx % 768) + 768) % 768 - 96;
@@ -1578,6 +1845,49 @@ static void runner_draw(R4KCanvas *c)
         for (int k = 0; k < hh; k++) {
             int w = (k + 1) * 3;   /* narrow at the top, wide at the base */
             r4k_hline(c, hx - w / 2 + 40, 240 - 32 - hh + k, w, hill);
+        }
+    }
+    for (int i = 0; i < 6; i++) {
+        int hx = (int)(i * 160 - (g_cam * 0.6f));
+        hx = ((hx % 960) + 960) % 960 - 160;
+        int hh = 20 + (i % 2) * 10;
+        for (int k = 0; k < hh; k++) {
+            int w = (k + 1) * 2;
+            r4k_hline(c, hx - w / 2 + 60, 240 - 32 - hh + k, w, g_pal_hill2);
+        }
+    }
+    if (world == 0) {
+        /* clouds drifting slow */
+        for (int i = 0; i < 5; i++) {
+            int cx = (int)(i * 200 - (g_cam * 0.2f));
+            cx = ((cx % 1000) + 1000) % 1000 - 100;
+            int cy = 30 + (i % 3) * 22;
+            uint32_t cl = R4K_RGB(0xF2,0xF6,0xFF);
+            r4k_rect(c, cx, cy, 34, 8, cl);
+            r4k_rect(c, cx + 7, cy - 5, 20, 6, cl);
+        }
+    } else if (world == 1) {
+        /* stalactites hanging from the dark */
+        for (int i = 0; i < 10; i++) {
+            int cx = (int)(i * 110 - (g_cam * 0.5f));
+            cx = ((cx % 1100) + 1100) % 1100 - 100;
+            int len = 14 + (i % 4) * 7;
+            uint32_t st = R4K_RGB(0x0D,0x3A,0x3E);
+            for (int k = 0; k < len; k += 2)
+                r4k_hline(c, cx + k / 2, 12 + k, len - k, st);
+        }
+    } else {
+        /* ember glow on the horizon + dark towers */
+        r4k_rect(c, 0, 196, R4K_CANVAS_W, 3, R4K_RGB(0xF2,0x8A,0x3A));
+        r4k_rect(c, 0, 199, R4K_CANVAS_W, 3, R4K_RGB(0xA0,0x4A,0x2A));
+        for (int i = 0; i < 5; i++) {
+            int cx = (int)(i * 190 - (g_cam * 0.5f));
+            cx = ((cx % 950) + 950) % 950 - 100;
+            int th = 40 + (i % 3) * 18;
+            uint32_t tw = R4K_RGB(0x1E,0x10,0x24);
+            r4k_rect(c, cx, 202 - th, 26, th, tw);
+            r4k_rect(c, cx + 4, 202 - th + 6, 4, 5, R4K_RGB(0xF2,0x8A,0x3A));
+            r4k_rect(c, cx + 17, 202 - th + 14, 4, 5, R4K_RGB(0xF2,0x8A,0x3A));
         }
     }
 
@@ -1655,28 +1965,50 @@ static void runner_draw(R4KCanvas *c)
         }
     }
 
-    /* HUD bar: each line drawn dark first so it reads over bright skies */
-    r4k_rect(c, 0, 0, R4K_CANVAS_W, 12, R4K_RGBA(0x0A,0x0C,0x13,0xC0));
+    /* HUD plate: solid bar, icon glyphs, shadowed text, pulsing timer */
+    r4k_rect(c, 0, 0, R4K_CANVAS_W, 13, R4K_RGB(0x0A,0x0C,0x13));
+    r4k_hline(c, 0, 12, R4K_CANVAS_W, R4K_RGB(0xEC,0xC4,0x48));
     char buf[64];
     uint32_t ink = R4K_RGB(0x10,0x14,0x1C);
     snprintf(buf, sizeof buf, "L%d %s", g_level + 1, level_name());
-    r4k_text(c, 5, 4, buf, ink, 1);
-    r4k_text(c, 4, 3, buf, R4K_RGB(0xEC,0xC4,0x48), 1);
+    r4k_text(c, 5, 3, buf, ink, 1);
+    r4k_text(c, 4, 2, buf, R4K_RGB(0xEC,0xC4,0x48), 1);
+    /* coin glyph + count */
+    r4k_rect(c, 112, 2, 7, 7, ink);
+    r4k_rect(c, 113, 3, 5, 5, R4K_RGB(0xEC,0xC4,0x48));
+    r4k_rect(c, 114, 3, 2, 2, R4K_RGB(0xFF,0xF4,0xA0));
+    snprintf(buf, sizeof buf, "%d", g_coins);
+    r4k_text(c, 122, 3, buf, ink, 1);
+    r4k_text(c, 121, 2, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
+    /* heart glyph + lives */
+    r4k_rect(c, 152, 2, 7, 7, ink);
+    r4k_rect(c, 153, 3, 2, 2, R4K_RGB(0xE2,0x3E,0x32));
+    r4k_rect(c, 156, 3, 2, 2, R4K_RGB(0xE2,0x3E,0x32));
+    r4k_rect(c, 153, 5, 5, 2, R4K_RGB(0xE2,0x3E,0x32));
+    r4k_rect(c, 154, 7, 3, 1, R4K_RGB(0xE2,0x3E,0x32));
+    snprintf(buf, sizeof buf, "%d", P_LIVES);
+    r4k_text(c, 162, 3, buf, ink, 1);
+    r4k_text(c, 161, 2, buf, R4K_RGB(0x5C,0xC9,0x6E), 1);
+    /* score */
     snprintf(buf, sizeof buf, "SCORE %d", P_SCORE);
-    r4k_text(c, 121, 4, buf, ink, 1);
-    r4k_text(c, 120, 3, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
-    snprintf(buf, sizeof buf, "C%d/%d", g_coins, P_LIVES);
-    r4k_text(c, 201, 4, buf, ink, 1);
-    r4k_text(c, 200, 3, buf, R4K_RGB(0x5C,0xC9,0x6E), 1);
+    r4k_text(c, 185, 3, buf, ink, 1);
+    r4k_text(c, 184, 2, buf, R4K_RGB(0xF2,0xF6,0xFF), 1);
     if (g_pl.big) {
-        r4k_text(c, 239, 4, "BIG", ink, 1);
-        r4k_text(c, 238, 3, "BIG", R4K_RGB(0xEC,0xC4,0x48), 1);
+        r4k_text(c, 93, 3, "B", ink, 1);
+        r4k_text(c, 92, 2, "B", R4K_RGB(0xEC,0xC4,0x48), 1);
     }
+    /* clock glyph + timer; pulses when short */
+    bool tense = (g_time_left < 60.0f);
+    r4k_rect(c, 272, 2, 7, 7, ink);
+    r4k_rect(c, 273, 3, 5, 5, R4K_RGB(0xF2,0xF6,0xFF));
+    r4k_rect(c, 275, 4, 1, 3, ink);
+    r4k_rect(c, 275, 6, 2, 1, ink);
     snprintf(buf, sizeof buf, "T%d", (int)g_time_left);
-    uint32_t tcol = (g_time_left < 60.0f) ? R4K_RGB(0xE2,0x3E,0x32)
-                                          : R4K_RGB(0x4A,0x9E,0xE2);
-    r4k_text(c, 281, 4, buf, ink, 1);
-    r4k_text(c, 280, 3, buf, tcol, 1);
+    uint32_t tcol = tense ? R4K_RGB(0xE2,0x3E,0x32) : R4K_RGB(0x4A,0x9E,0xE2);
+    r4k_text(c, 282, 3, buf, ink, 1);
+    r4k_text(c, 281, 2, buf, tcol, 1);
+    if (tense && (fmodf(g_time_acc, 0.6f) < 0.3f))
+        r4k_hline(c, 281, 10, (int)strlen(buf) * 6, tcol);
 
     if (g_two) {
         /* two players take turns, so show whose turn it is and how each is doing */
